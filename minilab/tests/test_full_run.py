@@ -19,7 +19,8 @@ args = p.parse_args()
 for task in args.instance_ids:
     out = pathlib.Path(args.output_dir) / task
     out.mkdir(parents=True, exist_ok=True)
-    (out / "report.json").write_text(json.dumps({"resolved": int(task.split("-")[-1]) % 2 == 0}))
+    n = int(task.split("-")[-1])
+    (out / "report.json").write_text(json.dumps({"resolved": n % 4 != 3 if args.patch_dir == "gold" else n % 2 == 0}))
 """
 
 
@@ -66,9 +67,9 @@ def test_full_run_in_batches(tmp_path, monkeypatch):
     assert all(b["finished"] and b["cost"] > 0 for b in manifest["batches"])
     assert set(json.loads((folder / "preds.json").read_text())) == set(order[:5])
     assert sorted(p.parent.name for p in (folder / "eval").glob("*/report.json")) == sorted(order[:5])
-    assert sorted((tmp_path / "docker.log").read_text().split("\n")[:-1]) == sorted(
-        f"rmi -f img/{t[6:]}" for t in order[:5]
-    )
+    removed = [line for line in (tmp_path / "docker.log").read_text().splitlines() if line.startswith("rmi")]
+    assert sorted(removed) == sorted(f"rmi -f img/{t[6:]}" for t in order[:5])
+    assert sorted(p.parent.name for p in (folder / "eval_gold").glob("*/report.json")) == sorted(order[:5])
     assert "continue fr1" in result.output
 
     assert cli.invoke(app, start).exit_code != 0  # name taken
@@ -78,7 +79,12 @@ def test_full_run_in_batches(tmp_path, monkeypatch):
     assert len(json.loads((folder / "preds.json").read_text())) == len(tasks)
     listing = cli.invoke(app, ["list"]).output
     assert f"{len(tasks)}/{len(tasks)} done, 0 left" in listing
-    assert f"resolved {len(tasks) // 2}/{len(tasks)} evaluated" in listing
+    assert "resolved 4/8 (50%) · gold passes 6 (fails 2, unknown 0) → resolved 4/6 (67%) of those" in listing
+    report = (folder / "summary.md").read_text()
+    assert "| **Resolved among tasks whose gold patch passes** | **4/6 (67%)** |" in report
+    assert "| resolved | 4 | 0 | 0 | 4 |" in report and "| failed | 2 | 2 | 0 | 4 |" in report
+    rows = (folder / "tasks.csv").read_text().splitlines()
+    assert rows[0] == "order,instance_id,batch,agent,gold,exit_status,steps,cost" and len(rows) == len(tasks) + 1
 
 
 def test_unevaluated_tasks_are_evaluated_on_continue(tmp_path, monkeypatch):
@@ -88,8 +94,34 @@ def test_unevaluated_tasks_are_evaluated_on_continue(tmp_path, monkeypatch):
     start += ["--split", "lite", "--first", "3", "--eval-dir", "ev", "--eval-python", sys.executable]
     assert cli.invoke(app, start, input="q\n").exit_code == 0
     folder = tmp_path / "runs" / "full_runs" / "fr2"
-    for report in (folder / "eval").glob("*/report.json"):
+    for report in [*(folder / "eval").glob("*/report.json"), *(folder / "eval_gold").glob("*/report.json")]:
         report.unlink()
-    assert "not evaluated 3" in cli.invoke(app, ["list"]).output
+    assert "unknown 3" in cli.invoke(app, ["list"]).output
     assert cli.invoke(app, ["continue", "fr2", "--next", "1"]).exit_code == 0
     assert len(list((folder / "eval").glob("*/report.json"))) == len(tasks)
+    assert len(list((folder / "eval_gold").glob("*/report.json"))) == len(tasks)
+
+
+def test_large_batches_run_in_chunks(tmp_path, monkeypatch):
+    tasks = setup(tmp_path, monkeypatch, n=9)
+    cli = CliRunner()
+    start = [
+        "start",
+        "fr3",
+        "-c",
+        "swebench.yaml",
+        "-c",
+        "test.yaml",
+        "--subset",
+        str(tmp_path / "data"),
+        "--split",
+        "lite",
+    ]
+    start += ["--first", "1", "--chunk", "3", "--no-gold", "--eval-dir", "ev", "--eval-python", sys.executable]
+    result = cli.invoke(app, start, input="3\n")
+    assert result.exit_code == 0, result.output
+    manifest = json.loads((tmp_path / "runs" / "full_runs" / "fr3" / "full_run.json").read_text())
+    assert [len(b["tasks"]) for b in manifest["batches"]] == [1, len(tasks) - 1]
+    assert [c["tasks"] for c in manifest["batches"][1]["chunks"]] == [3, 3, 2]
+    assert "Chunk 3/3 done (8/8 tasks of this batch)" in result.output
+    assert not (tmp_path / "runs" / "full_runs" / "fr3" / "eval_gold").exists()

@@ -479,8 +479,8 @@ python -m minilab.core.full_run start full_run_b0_<model> \
 It runs the first 5 tasks (`--first N` to change), prints a summary and asks:
 
 ```
-Batch done: 5 tasks · resolved 3 · failed 2 · empty 0 · not evaluated 0 · exit statuses {'Submitted': 5} · $1.10 · batch took 9.5 min
-full_run_b0_<model>: 5/300 done, 295 left · resolved 3/5 evaluated · not evaluated 0 · total $1.10
+Batch done: 5 tasks · resolved 1/5 (20%) · gold passes 3 → resolved 1/3 (33%) of those · $0.30 · batch took 36.0 min
+full_run_b0_<model>: 5/300 done, 295 left · resolved 1/5 (20%) · gold passes 3 (fails 2, unknown 0) → resolved 1/3 (33%) of those · total $0.30
   [1] next 10 tasks
   [2] choose a number
   [3] all remaining (295)
@@ -491,14 +491,22 @@ full_run_b0_<model>: 5/300 done, 295 left · resolved 3/5 evaluated · not evalu
 python -m minilab.core.full_run list                            # all full runs and their progress
 python -m minilab.core.full_run continue full_run_b0_<model>    # same menu; -w to change parallel tasks
 python -m minilab.core.full_run continue full_run_b0_<model> --next 20   # one batch without the menu
+python -m minilab.core.full_run summary full_run_b0_<model>     # rewrite and show summary.md / tasks.csv
 ```
 
 - **Task order** is a fixed random order of the split, chosen at `start` (`--seed`, default 42), so every batch is a
   fair sample and the resolve rate after a few batches already estimates the whole split.
-- **Per task:** agent → evaluation of that task with the SWE-bench-Live evaluator → its Docker image is removed, so
-  disk use stays at a few images. Empty patches are not evaluated. `--no-evaluate` and `--keep-images` turn this off.
+- **Per task:** agent → evaluation of its patch → evaluation of the dataset's **gold patch** in the same image → the
+  image is removed, so disk use stays at a few images and nothing is downloaded twice. Empty agent patches are not
+  evaluated. `--no-evaluate`, `--no-gold` and `--keep-images` turn parts off.
+- **Gold patches** show which tasks can be resolved on this machine at all: some tests need the internet or outside
+  services and fail even with the reference fix. The fair rate is *resolved among tasks whose gold patch passes*.
+- **Chunks:** a batch larger than 10 tasks (`--chunk`) runs in chunks of 10. After each chunk all its tasks are
+  evaluated, images and leftover agent containers are removed, the records are written and the free Docker disk space
+  is printed; then the next chunk starts.
 - **Safe to interrupt:** Ctrl-C or a crash loses only the tasks in progress; they run again on `continue`. Tasks that
-  finished but have no evaluation (e.g. the evaluator failed) are evaluated at the start of the next `continue`.
+  finished but miss an evaluation (agent or gold, e.g. the evaluator failed) are evaluated at the start of the next
+  `continue`, `-w` at a time.
 - **Settings are fixed** at `start` (`config.json`); `continue` always uses them.
 
 Folder `runs/full_runs/<name>/`:
@@ -509,7 +517,10 @@ Folder `runs/full_runs/<name>/`:
 | `config.json`, `provenance.json` | merged config and code/dataset versions, as for every run |
 | `preds.json` | one file with every finished task's patch |
 | `<task>/<task>.traj.json` | trajectory per task |
-| `eval/<task>/report.json`, `eval/<task>.log` | evaluation result and evaluator output per task |
+| `eval/<task>/report.json`, `eval/<task>.log` | evaluation of the agent's patch, and the evaluator's output |
+| `eval_gold/<task>/report.json`, `eval_gold/<task>.log` | evaluation of the gold patch |
+| `summary.md` | headline numbers, agent outcome × gold outcome, and every finished task (updated after each chunk) |
+| `tasks.csv` | every task in run order: batch, agent outcome, gold outcome, exit status, steps, cost |
 
 `check`, `behavior` and the patch pages take a full-run folder like any run folder.
 
