@@ -34,6 +34,7 @@ minilab/
 │   ├── agent.py              LabAgent: mini's DefaultAgent + hooks; no modules = plain mini
 │   ├── helper_llm.py         ask(): extra LLM calls by modules, cost and tokens recorded per module
 │   ├── runner.py             batch runner: hook order, attempts / best-of-N, saving, provenance.json
+│   ├── full_run.py           named full runs over a whole split, in batches chosen between batches; resumable
 │   └── check.py              integrity check of a run directory (traceability, costs, eval leakage)
 ├── analysis/
 │   ├── actions.py            action classification (paper's Table 1) and error detection, deterministic rules
@@ -459,6 +460,58 @@ The run goes to `runs/<new model>/b0__<id>/`; earlier runs are kept. A new provi
 | `... was run with a different config` | `-o` points to a folder made with another config; leave out `-o` to get a new folder |
 | `git push`: password authentication not supported | Use `gh auth login` (GitHub CLI) or a personal access token, not the account password |
 | Docker `permission denied` | `sudo usermod -aG docker $USER`, then log out and in |
+
+## Full runs (all tasks, in batches)
+
+A full run covers a whole split (all 300 lite tasks) in batches you choose as it goes, so problems show early and the
+run can stop and continue at any time. Each full run has a name and its own folder; several can exist side by side.
+
+```bash
+tmux new -s full                     # keeps running after you log out; reattach with: tmux attach -t full
+source .venv/bin/activate
+export MSWEA_GLOBAL_COST_LIMIT=200   # optional: stops cleanly once this many dollars are spent (per process)
+
+python -m minilab.core.full_run start full_run_b0_<model> \
+  -c swebench.yaml -c minilab/configs/swelive.yaml -c minilab/configs/experiments/b0.yaml \
+  -c minilab/configs/models/<model>.yaml --subset data/SWE-bench-Live --split lite -w 4
+```
+
+It runs the first 5 tasks (`--first N` to change), prints a summary and asks:
+
+```
+Batch done: 5 tasks · resolved 3 · failed 2 · empty 0 · not evaluated 0 · exit statuses {'Submitted': 5} · $1.10 · batch took 9.5 min
+full_run_b0_<model>: 5/300 done, 295 left · resolved 3/5 evaluated · not evaluated 0 · total $1.10
+  [1] next 10 tasks
+  [2] choose a number
+  [3] all remaining (295)
+  [q] stop here
+```
+
+```bash
+python -m minilab.core.full_run list                            # all full runs and their progress
+python -m minilab.core.full_run continue full_run_b0_<model>    # same menu; -w to change parallel tasks
+python -m minilab.core.full_run continue full_run_b0_<model> --next 20   # one batch without the menu
+```
+
+- **Task order** is a fixed random order of the split, chosen at `start` (`--seed`, default 42), so every batch is a
+  fair sample and the resolve rate after a few batches already estimates the whole split.
+- **Per task:** agent → evaluation of that task with the SWE-bench-Live evaluator → its Docker image is removed, so
+  disk use stays at a few images. Empty patches are not evaluated. `--no-evaluate` and `--keep-images` turn this off.
+- **Safe to interrupt:** Ctrl-C or a crash loses only the tasks in progress; they run again on `continue`. Tasks that
+  finished but have no evaluation (e.g. the evaluator failed) are evaluated at the start of the next `continue`.
+- **Settings are fixed** at `start` (`config.json`); `continue` always uses them.
+
+Folder `runs/full_runs/<name>/`:
+
+| Path | Content |
+|---|---|
+| `full_run.json` | name, config files, dataset, seed, the task order, and one entry per batch (tasks, times, cost, outcomes) |
+| `config.json`, `provenance.json` | merged config and code/dataset versions, as for every run |
+| `preds.json` | one file with every finished task's patch |
+| `<task>/<task>.traj.json` | trajectory per task |
+| `eval/<task>/report.json`, `eval/<task>.log` | evaluation result and evaluator output per task |
+
+`check`, `behavior` and the patch pages take a full-run folder like any run folder.
 
 ## Smoke test (plain mini)
 

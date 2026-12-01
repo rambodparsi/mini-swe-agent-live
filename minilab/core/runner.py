@@ -262,11 +262,24 @@ def main(
     if not redo_existing and (output_path / "preds.json").exists():
         done = json.loads((output_path / "preds.json").read_text())
         instances = [i for i in instances if i["instance_id"] not in done]
+    run_instances(instances, output_path, config, workers, attempts)
+
+
+def run_instances(
+    instances: list[dict], output_path: Path, config: dict, workers: int, attempts: int = 1, after=None
+) -> None:
+    """Process instances in parallel into output_path; `after(instance)` runs in the same worker once an instance is done."""
     logger.info(f"Running on {len(instances)} instances...")
     progress_manager = RunBatchProgressManager(len(instances), output_path / f"exit_statuses_{time.time()}.yaml")
+
+    def work(instance: dict) -> None:
+        process_instance(instance, output_path, config, progress_manager, attempts)
+        if after:
+            after(instance)
+
     with Live(progress_manager.render_group, refresh_per_second=4):
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = {executor.submit(process_instance, i, output_path, config, progress_manager, attempts): i["instance_id"] for i in instances}
+            futures = {executor.submit(work, i): i["instance_id"] for i in instances}
             for future in concurrent.futures.as_completed(futures):
                 if (e := future.exception()) is not None:
                     progress_manager.on_uncaught_exception(futures[future], e)
