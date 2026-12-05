@@ -1,6 +1,7 @@
 import json
 import random
 import sys
+import time
 
 import yaml
 from typer.testing import CliRunner
@@ -9,7 +10,7 @@ from minilab.core.full_run import app
 from minilab.tests.test_core import SUBMIT, text_outputs
 
 FAKE_EVALUATOR = """
-import argparse, json, pathlib
+import argparse, json, os, pathlib, time
 p = argparse.ArgumentParser()
 for a in ["--dataset", "--split", "--platform", "--patch_dir", "--output_dir", "--workers", "--overwrite"]:
     p.add_argument(a)
@@ -20,6 +21,8 @@ for task in args.instance_ids:
     out = pathlib.Path(args.output_dir) / task
     out.mkdir(parents=True, exist_ok=True)
     n = int(task.split("-")[-1])
+    if args.patch_dir == "gold" and n == 1 and os.environ.get("FAKE_GOLD_HANGS"):
+        time.sleep(600)
     (out / "report.json").write_text(json.dumps({"resolved": n % 4 != 3 if args.patch_dir == "gold" else n % 2 == 0}))
 """
 
@@ -79,10 +82,10 @@ def test_full_run_in_batches(tmp_path, monkeypatch):
     assert len(json.loads((folder / "preds.json").read_text())) == len(tasks)
     listing = cli.invoke(app, ["list"]).output
     assert f"{len(tasks)}/{len(tasks)} done, 0 left" in listing
-    assert "resolved 4/8 (50%) · gold passes 6 (fails 2, unknown 0) → resolved 4/6 (67%) of those" in listing
+    assert "resolved 4/8 (50%) · gold passes 6 (fails 2, timeout 0, unknown 0) → resolved 4/6 (67%) of those" in listing
     report = (folder / "summary.md").read_text()
     assert "| **Resolved among tasks whose gold patch passes** | **4/6 (67%)** |" in report
-    assert "| resolved | 4 | 0 | 0 | 4 |" in report and "| failed | 2 | 2 | 0 | 4 |" in report
+    assert "| resolved | 4 | 0 | 0 | 0 | 4 |" in report and "| failed | 2 | 2 | 0 | 0 | 4 |" in report
     rows = (folder / "tasks.csv").read_text().splitlines()
     assert rows[0] == "order,instance_id,batch,agent,gold,exit_status,steps,cost" and len(rows) == len(tasks) + 1
 
@@ -125,3 +128,34 @@ def test_large_batches_run_in_chunks(tmp_path, monkeypatch):
     assert [c["tasks"] for c in manifest["batches"][1]["chunks"]] == [3, 3, 2]
     assert "Chunk 3/3 done (8/8 tasks of this batch)" in result.output
     assert not (tmp_path / "runs" / "full_runs" / "fr3" / "eval_gold").exists()
+
+
+def test_hanging_evaluation_is_stopped_and_not_retried(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, n=2)
+    monkeypatch.setenv("FAKE_GOLD_HANGS", "1")
+    cli = CliRunner()
+    start = [
+        "start",
+        "fr4",
+        "-c",
+        "swebench.yaml",
+        "-c",
+        "test.yaml",
+        "--subset",
+        str(tmp_path / "data"),
+        "--split",
+        "lite",
+    ]
+    start += ["--first", "2", "--eval-timeout", "0.05", "--eval-dir", "ev", "--eval-python", sys.executable]
+    t0 = time.time()
+    result = cli.invoke(app, start)
+    assert result.exit_code == 0, result.output
+    assert time.time() - t0 < 60
+    folder = tmp_path / "runs" / "full_runs" / "fr4"
+    assert (folder / "eval_gold" / "repo__x-1" / "timeout.json").exists()
+    assert "timeout 1, unknown 0" in cli.invoke(app, ["list"]).output
+    report = (folder / "summary.md").read_text()
+    assert "| resolved | 1 | 0 | 0 | 0 | 1 |" in report and "| failed | 0 | 0 | 1 | 0 | 1 |" in report
+    t0 = time.time()
+    assert cli.invoke(app, ["continue", "fr4", "--next", "1"]).exit_code == 0
+    assert time.time() - t0 < 5  # the timed-out evaluation is not retried

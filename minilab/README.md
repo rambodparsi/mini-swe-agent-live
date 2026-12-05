@@ -501,6 +501,9 @@ python -m minilab.core.full_run summary full_run_b0_<model>     # rewrite and sh
   evaluated. `--no-evaluate`, `--no-gold` and `--keep-images` turn parts off.
 - **Gold patches** show which tasks can be resolved on this machine at all: some tests need the internet or outside
   services and fail even with the reference fix. The fair rate is *resolved among tasks whose gold patch passes*.
+- **Time limit per evaluation:** an evaluation that runs longer than 60 minutes (`--eval-timeout`, on `start` or
+  `continue`) is stopped, its containers are removed and the task is marked `timeout` (agent or gold); it is not
+  retried. Each evaluation is shown on screen when it starts and ends, so a slow one is visible.
 - **Chunks:** a batch larger than 10 tasks (`--chunk`) runs in chunks of 10. After each chunk all its tasks are
   evaluated, images and leftover agent containers are removed, the records are written and the free Docker disk space
   is printed; then the next chunk starts.

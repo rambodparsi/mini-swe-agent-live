@@ -16,9 +16,11 @@ same image → image removed. Batches larger than --chunk (10) run in chunks, wi
 import concurrent.futures
 import csv
 import json
+import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import time
 from collections import Counter
@@ -35,7 +37,7 @@ from minisweagent.run.benchmarks.swebench import (
     DEFAULT_IMAGE_NAME_TEMPLATE,
     get_swebench_docker_image_name,
 )
-from minisweagent.utils.log import add_file_handler
+from minisweagent.utils.log import add_file_handler, logger
 from minisweagent.utils.serialize import UNSET, recursive_merge
 
 app = typer.Typer(rich_markup_mode="rich", add_completion=False)
@@ -66,7 +68,9 @@ def load_rows(manifest: dict) -> dict[str, dict]:
 
 
 def report_outcome(report: Path, passed: str, failed: str) -> str | None:
-    return (passed if json.loads(report.read_text()).get("resolved") else failed) if report.exists() else None
+    if report.exists():
+        return passed if json.loads(report.read_text()).get("resolved") else failed
+    return "timeout" if (report.parent / "timeout.json").exists() else None
 
 
 def task_state(folder: Path, task: str, preds: dict) -> dict:
@@ -104,34 +108,65 @@ def remove_image(image: str) -> None:
     subprocess.run(["docker", "rmi", "-f", image], capture_output=True)
 
 
-def run_evaluator(manifest: dict, task: str, patch_dir: str, output_dir: Path, log: Path) -> None:
+def run_evaluator(
+    manifest: dict, task: str, patch_dir: str, output_dir: Path, log: Path, image: str, kind: str
+) -> None:
+    """One evaluator run; stopped after evaluation.timeout_minutes, which leaves <output_dir>/<task>/timeout.json."""
     ev = manifest["evaluation"]
+    minutes = ev.get("timeout_minutes", 60)
     cmd = [ev["python"], "-m", "evaluation.evaluation", "--dataset", manifest["dataset"], "--split", manifest["split"]]
     cmd += ["--platform", "linux", "--patch_dir", patch_dir, "--output_dir", str(output_dir.absolute())]
     cmd += ["--workers", "1", "--overwrite", "0", "--instance_ids", task]
     output_dir.mkdir(parents=True, exist_ok=True)
+    logger.info(f"Evaluating {task} ({kind})...")
+    t0 = time.time()
     with log.open("w") as f:
-        subprocess.run(cmd, cwd=ev["dir"], stdout=f, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(cmd, cwd=ev["dir"], stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            proc.wait(timeout=minutes * 60)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            ids = subprocess.run(
+                ["docker", "ps", "-q", "--filter", f"ancestor={image}"], capture_output=True, text=True
+            ).stdout.split()
+            if ids:
+                subprocess.run(["docker", "rm", "-f", *ids], capture_output=True)
+            (output_dir / task).mkdir(parents=True, exist_ok=True)
+            (output_dir / task / "timeout.json").write_text(
+                json.dumps({"timeout_minutes": minutes, "stopped": time.strftime("%Y-%m-%dT%H:%M:%S")})
+            )
+    result = report_outcome(output_dir / task / "report.json", "resolved", "not resolved") or "no report (see log)"
+    logger.info(f"Evaluated {task} ({kind}): {result} in {(time.time() - t0) / 60:.0f} min")
 
 
 def evaluate_task(folder: Path, manifest: dict, row: dict, config: dict) -> None:
     """Evaluate the agent's patch (if any and not done yet), then the gold patch (if not done yet), in the same
     Docker image; then remove the image."""
     task, ev = row["instance_id"], manifest["evaluation"]
+    image = get_swebench_docker_image_name(
+        row, config.get("run", {}).get("image_name_template", DEFAULT_IMAGE_NAME_TEMPLATE)
+    )
     patch = read_preds(folder).get(task, {}).get("model_patch") or ""
-    if ev["enabled"] and patch.strip() and not (folder / "eval" / task / "report.json").exists():
+    if ev["enabled"] and patch.strip() and report_outcome(folder / "eval" / task / "report.json", "", "") is None:
         pred_file = folder / "eval" / "_preds" / f"{task}.json"
         pred_file.parent.mkdir(parents=True, exist_ok=True)
         pred_file.write_text(json.dumps({task: {"instance_id": task, "model_patch": patch}}))
-        run_evaluator(manifest, task, str(pred_file.absolute()), folder / "eval", folder / "eval" / f"{task}.log")
-    if ev.get("gold", True) and not (folder / "eval_gold" / task / "report.json").exists():
-        run_evaluator(manifest, task, "gold", folder / "eval_gold", folder / "eval_gold" / f"{task}.log")
-    if ev["remove_images"]:
-        remove_image(
-            get_swebench_docker_image_name(
-                row, config.get("run", {}).get("image_name_template", DEFAULT_IMAGE_NAME_TEMPLATE)
-            )
+        run_evaluator(
+            manifest,
+            task,
+            str(pred_file.absolute()),
+            folder / "eval",
+            folder / "eval" / f"{task}.log",
+            image,
+            "agent patch",
         )
+    if ev.get("gold", True) and report_outcome(folder / "eval_gold" / task / "report.json", "", "") is None:
+        run_evaluator(
+            manifest, task, "gold", folder / "eval_gold", folder / "eval_gold" / f"{task}.log", image, "gold patch"
+        )
+    if ev["remove_images"]:
+        remove_image(image)
 
 
 def cleanup() -> str:
@@ -158,6 +193,7 @@ def numbers(s: dict[str, dict], tasks: list[str]) -> dict:
         "resolved": sum(s[t]["outcome"] == "resolved" for t in done),
         "gold_pass": len(solvable),
         "gold_fail": sum(s[t]["gold"] == "fail" for t in done),
+        "gold_timeout": sum(s[t]["gold"] == "timeout" for t in done),
         "gold_unknown": sum(s[t]["gold"] == "not evaluated" for t in done),
         "resolved_solvable": sum(s[t]["outcome"] == "resolved" for t in solvable),
         "not_evaluated": sum(s[t]["outcome"] == "not evaluated" for t in done),
@@ -182,7 +218,7 @@ def summary(folder: Path, manifest: dict, batch: list[str] | None = None) -> str
         )
     lines.append(
         f"{manifest['name']}: {n['done']}/{len(order)} done, {len(order) - n['done']} left · resolved {pct(n['resolved'], n['done'])}"
-        f" · gold passes {n['gold_pass']} (fails {n['gold_fail']}, unknown {n['gold_unknown']})"
+        f" · gold passes {n['gold_pass']} (fails {n['gold_fail']}, timeout {n['gold_timeout']}, unknown {n['gold_unknown']})"
         f" → resolved {pct(n['resolved_solvable'], n['gold_pass'])} of those · total ${n['cost']:.2f}"
     )
     return "\n".join(lines)
@@ -211,8 +247,8 @@ def write_report(folder: Path, manifest: dict) -> None:
         csv.writer(f).writerows([fields, *rows])
     n = numbers(s, order)
     both = Counter((s[t]["outcome"], s[t]["gold"]) for t in order if s[t]["done"])
-    agent_rows = ["resolved", "failed", "empty", "not evaluated"]
-    gold_cols = ["pass", "fail", "not evaluated"]
+    agent_rows = ["resolved", "failed", "empty", "timeout", "not evaluated"]
+    gold_cols = ["pass", "fail", "timeout", "not evaluated"]
     cross = "\n".join(
         ["| agent \\ gold | " + " | ".join(gold_cols) + " | total |", "|---|" + "---|" * (len(gold_cols) + 1)]
         + [
@@ -233,13 +269,14 @@ def write_report(folder: Path, manifest: dict) -> None:
         "|---|---|",
         f"| Tasks done | {n['done']}/{len(order)} |",
         f"| Resolved (agent) | {pct(n['resolved'], n['done'])} |",
-        f"| Gold patch passes on this machine | {pct(n['gold_pass'], n['done'])} (fails {n['gold_fail']}, not evaluated {n['gold_unknown']}) |",
+        f"| Gold patch passes on this machine | {pct(n['gold_pass'], n['done'])} (fails {n['gold_fail']}, timeout {n['gold_timeout']}, not evaluated {n['gold_unknown']}) |",
         f"| **Resolved among tasks whose gold patch passes** | **{pct(n['resolved_solvable'], n['gold_pass'])}** |",
         f"| Agent patches not evaluated yet | {n['not_evaluated']} |",
         f"| Cost | ${n['cost']:.2f} |",
         "",
         "Gold = the reference fix from the dataset, evaluated in the same Docker image. A task whose gold patch fails",
         "here cannot be resolved on this machine (e.g. tests that need the internet), so the last rate is the fair one.",
+        f"Timeout = the evaluation ran longer than {manifest['evaluation'].get('timeout_minutes', 60)} minutes and was stopped; it is not retried.",
         "",
         "## Agent outcome × gold outcome (finished tasks)",
         "",
@@ -360,6 +397,7 @@ def start(
     chunk: int = typer.Option(10, "--chunk", help="Batches larger than this run in chunks of this size, with cleanup in between"),
     evaluate: bool = typer.Option(True, "--evaluate/--no-evaluate", help="Evaluate each task right after it is done"),
     gold: bool = typer.Option(True, "--gold/--no-gold", help="Also evaluate the dataset's gold patch of each task"),
+    eval_timeout: float = typer.Option(60, "--eval-timeout", help="Minutes one evaluation may take before it is stopped"),
     remove_images: bool = typer.Option(True, "--remove-images/--keep-images", help="Remove each task's Docker image when it is done"),
     eval_dir: Path = typer.Option(Path("../SWE-bench-Live"), "--eval-dir", help="SWE-bench-Live checkout"),
     eval_python: Path | None = typer.Option(None, "--eval-python", help="Evaluator Python (default: <eval-dir>/.venv/bin/python)"),
@@ -384,7 +422,7 @@ def start(
         "split": split,
         "seed": seed,
         "attempts": attempts,
-        "evaluation": {"enabled": evaluate, "gold": gold, "remove_images": remove_images, "dir": str(eval_dir.absolute()), "python": str(eval_python.absolute())},
+        "evaluation": {"enabled": evaluate, "gold": gold, "timeout_minutes": eval_timeout, "remove_images": remove_images, "dir": str(eval_dir.absolute()), "python": str(eval_python.absolute())},
         "order": [],
         "batches": [],
     }
@@ -406,11 +444,15 @@ def continue_(
     workers: int = typer.Option(4, "-w", "--workers", help="Tasks run in parallel"),
     next_n: int | None = typer.Option(None, "--next", help="Run this many tasks without the menu, then stop"),
     chunk: int = typer.Option(10, "--chunk", help="Batches larger than this run in chunks of this size, with cleanup in between"),
+    eval_timeout: float | None = typer.Option(None, "--eval-timeout", help="Minutes one evaluation may take (stored for this full run; default 60)"),
 ) -> None:
     folder = run_dir(name)
     if not (folder / "full_run.json").exists():
         raise typer.BadParameter(f"No full run {name!r} in {FULL_RUNS}; see: python -m minilab.core.full_run list")
     manifest = load_manifest(folder)
+    if eval_timeout is not None:
+        manifest["evaluation"]["timeout_minutes"] = eval_timeout
+        save_manifest(folder, manifest)
     add_file_handler(folder / "minilab.log")
     print(summary(folder, manifest))
     if next_n is not None:
