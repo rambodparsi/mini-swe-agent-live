@@ -113,7 +113,7 @@ def run_evaluator(
 ) -> None:
     """One evaluator run; stopped after evaluation.timeout_minutes, which leaves <output_dir>/<task>/timeout.json."""
     ev = manifest["evaluation"]
-    minutes = ev.get("timeout_minutes", 60)
+    minutes = ev.get("timeout_minutes", 180)
     cmd = [ev["python"], "-m", "evaluation.evaluation", "--dataset", manifest["dataset"], "--split", manifest["split"]]
     cmd += ["--platform", "linux", "--patch_dir", patch_dir, "--output_dir", str(output_dir.absolute())]
     cmd += ["--workers", "1", "--overwrite", "0", "--instance_ids", task]
@@ -276,7 +276,7 @@ def write_report(folder: Path, manifest: dict) -> None:
         "",
         "Gold = the reference fix from the dataset, evaluated in the same Docker image. A task whose gold patch fails",
         "here cannot be resolved on this machine (e.g. tests that need the internet), so the last rate is the fair one.",
-        f"Timeout = the evaluation ran longer than {manifest['evaluation'].get('timeout_minutes', 60)} minutes and was stopped; it is not retried.",
+        f"Timeout = the evaluation ran longer than {manifest['evaluation'].get('timeout_minutes', 180)} minutes and was stopped; it is not retried.",
         "",
         "## Agent outcome × gold outcome (finished tasks)",
         "",
@@ -397,7 +397,7 @@ def start(
     chunk: int = typer.Option(10, "--chunk", help="Batches larger than this run in chunks of this size, with cleanup in between"),
     evaluate: bool = typer.Option(True, "--evaluate/--no-evaluate", help="Evaluate each task right after it is done"),
     gold: bool = typer.Option(True, "--gold/--no-gold", help="Also evaluate the dataset's gold patch of each task"),
-    eval_timeout: float = typer.Option(60, "--eval-timeout", help="Minutes one evaluation may take before it is stopped"),
+    eval_timeout: float = typer.Option(180, "--eval-timeout", help="Minutes one evaluation may take before it is stopped"),
     remove_images: bool = typer.Option(True, "--remove-images/--keep-images", help="Remove each task's Docker image when it is done"),
     eval_dir: Path = typer.Option(Path("../SWE-bench-Live"), "--eval-dir", help="SWE-bench-Live checkout"),
     eval_python: Path | None = typer.Option(None, "--eval-python", help="Evaluator Python (default: <eval-dir>/.venv/bin/python)"),
@@ -444,7 +444,7 @@ def continue_(
     workers: int = typer.Option(4, "-w", "--workers", help="Tasks run in parallel"),
     next_n: int | None = typer.Option(None, "--next", help="Run this many tasks without the menu, then stop"),
     chunk: int = typer.Option(10, "--chunk", help="Batches larger than this run in chunks of this size, with cleanup in between"),
-    eval_timeout: float | None = typer.Option(None, "--eval-timeout", help="Minutes one evaluation may take (stored for this full run; default 60)"),
+    eval_timeout: float | None = typer.Option(None, "--eval-timeout", help="Minutes one evaluation may take (stored for this full run; default 180)"),
 ) -> None:
     folder = run_dir(name)
     if not (folder / "full_run.json").exists():
