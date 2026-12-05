@@ -22,6 +22,7 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -109,6 +110,7 @@ def remove_image(image: str) -> None:
 
 
 _RUNNING: dict[int, str] = {}  # process group of each running evaluator → its Docker image
+_STOPPING = threading.Event()  # set on Ctrl-c / kill: no new evaluator may start
 
 
 def remove_containers(image: str) -> None:
@@ -122,6 +124,7 @@ def remove_containers(image: str) -> None:
 def stop_evaluations(*_) -> None:
     """Stop every running evaluator and its containers. Evaluators run in their own process group (so a hanging one can
     be stopped), so Ctrl-c does not reach them; this runs on Ctrl-c, kill and hang-up instead."""
+    _STOPPING.set()
     for pgid, image in list(_RUNNING.items()):
         try:
             os.killpg(pgid, signal.SIGKILL)
@@ -151,11 +154,15 @@ def run_evaluator(
     cmd += ["--platform", "linux", "--patch_dir", patch_dir, "--output_dir", str(output_dir.absolute())]
     cmd += ["--workers", "1", "--overwrite", "0", "--instance_ids", task]
     output_dir.mkdir(parents=True, exist_ok=True)
+    if _STOPPING.is_set():
+        return
     logger.info(f"Evaluating {task} ({kind})...")
     t0 = time.time()
     with log.open("w") as f:
         proc = subprocess.Popen(cmd, cwd=ev["dir"], stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
         _RUNNING[proc.pid] = image
+        if _STOPPING.is_set():  # stopping began while this one was starting
+            stop_evaluations()
         try:
             proc.wait(timeout=minutes * 60)
         except subprocess.TimeoutExpired:

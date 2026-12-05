@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
 import yaml
 from typer.testing import CliRunner
 
@@ -26,6 +27,8 @@ for task in args.instance_ids:
     out.mkdir(parents=True, exist_ok=True)
     n = int(task.split("-")[-1])
     if args.patch_dir == "gold" and n == 1 and os.environ.get("FAKE_GOLD_HANGS"):
+        time.sleep(600)
+    if args.patch_dir != "gold" and n == 1 and os.environ.get("FAKE_AGENT_HANGS"):
         time.sleep(600)
     (out / "report.json").write_text(json.dumps({"resolved": n % 4 != 3 if args.patch_dir == "gold" else n % 2 == 0}))
 """
@@ -165,41 +168,31 @@ def test_hanging_evaluation_is_stopped_and_not_retried(tmp_path, monkeypatch):
     assert time.time() - t0 < 5  # the timed-out evaluation is not retried
 
 
-def test_stopping_the_run_stops_its_evaluations(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("hangs", "pattern"), [("FAKE_GOLD_HANGS", "eval_gold"), ("FAKE_AGENT_HANGS", "_preds/repo__x-1")]
+)
+def test_stopping_the_run_stops_its_evaluations(tmp_path, monkeypatch, hangs, pattern):
+    """Ctrl-c during a hanging evaluation (gold, or agent patch with the gold check still to come) leaves no evaluator."""
     setup(tmp_path, monkeypatch, n=2)
-    env = {
-        **os.environ,
-        "FAKE_GOLD_HANGS": "1",
-        "MSWEA_SILENT_STARTUP": "1",
-        "PYTHONPATH": str(Path(__file__).parents[2]),
-    }
+    env = {**os.environ, hangs: "1", "MSWEA_SILENT_STARTUP": "1", "PYTHONPATH": str(Path(__file__).parents[2])}
     cmd = [sys.executable, "-m", "minilab.core.full_run", "start", "fr5", "-c", "swebench.yaml", "-c", "test.yaml"]
-    cmd += [
-        "--subset",
-        str(tmp_path / "data"),
-        "--split",
-        "lite",
-        "--first",
-        "2",
-        "--eval-dir",
-        "ev",
-        "--eval-python",
-        sys.executable,
-    ]
+    cmd += ["--subset", str(tmp_path / "data"), "--split", "lite", "--first", "2"]
+    cmd += ["--eval-dir", "ev", "--eval-python", sys.executable]
     run = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    def gold_evaluators() -> list[str]:
+    def evaluators(match: str = "") -> list[str]:
         out = subprocess.run(
-            ["pgrep", "-f", f"evaluation.evaluation.*{tmp_path}.*eval_gold"], capture_output=True, text=True
+            ["pgrep", "-f", f"evaluation.evaluation.*{tmp_path}.*{match}"], capture_output=True, text=True
         )
         return out.stdout.split()
 
     for _ in range(300):
-        if gold_evaluators():
+        if evaluators(pattern):
             break
         time.sleep(0.1)
-    assert gold_evaluators(), "the hanging gold evaluation did not start"
+    assert evaluators(pattern), "the hanging evaluation did not start"
+    time.sleep(1)
     run.send_signal(signal.SIGINT)
     run.wait(timeout=30)
-    time.sleep(0.5)
-    assert gold_evaluators() == []
+    time.sleep(2)  # an evaluator started during shutdown would show up here
+    assert evaluators() == []
