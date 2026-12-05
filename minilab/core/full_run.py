@@ -108,6 +108,39 @@ def remove_image(image: str) -> None:
     subprocess.run(["docker", "rmi", "-f", image], capture_output=True)
 
 
+_RUNNING: dict[int, str] = {}  # process group of each running evaluator → its Docker image
+
+
+def remove_containers(image: str) -> None:
+    ids = subprocess.run(
+        ["docker", "ps", "-q", "--filter", f"ancestor={image}"], capture_output=True, text=True
+    ).stdout.split()
+    if ids:
+        subprocess.run(["docker", "rm", "-f", *ids], capture_output=True)
+
+
+def stop_evaluations(*_) -> None:
+    """Stop every running evaluator and its containers. Evaluators run in their own process group (so a hanging one can
+    be stopped), so Ctrl-c does not reach them; this runs on Ctrl-c, kill and hang-up instead."""
+    for pgid, image in list(_RUNNING.items()):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        remove_containers(image)
+    _RUNNING.clear()
+
+
+def stop_on_signals() -> None:
+    def handler(signum, frame):
+        stop_evaluations()
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, handler)
+
+
 def run_evaluator(
     manifest: dict, task: str, patch_dir: str, output_dir: Path, log: Path, image: str, kind: str
 ) -> None:
@@ -122,20 +155,18 @@ def run_evaluator(
     t0 = time.time()
     with log.open("w") as f:
         proc = subprocess.Popen(cmd, cwd=ev["dir"], stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+        _RUNNING[proc.pid] = image
         try:
             proc.wait(timeout=minutes * 60)
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
-            ids = subprocess.run(
-                ["docker", "ps", "-q", "--filter", f"ancestor={image}"], capture_output=True, text=True
-            ).stdout.split()
-            if ids:
-                subprocess.run(["docker", "rm", "-f", *ids], capture_output=True)
+            remove_containers(image)
             (output_dir / task).mkdir(parents=True, exist_ok=True)
             (output_dir / task / "timeout.json").write_text(
                 json.dumps({"timeout_minutes": minutes, "stopped": time.strftime("%Y-%m-%dT%H:%M:%S")})
             )
+    _RUNNING.pop(proc.pid, None)
     result = report_outcome(output_dir / task / "report.json", "resolved", "not resolved") or "no report (see log)"
     logger.info(f"Evaluated {task} ({kind}): {result} in {(time.time() - t0) / 60:.0f} min")
 
@@ -434,6 +465,7 @@ def start(
     save_manifest(folder, manifest)
     add_file_handler(folder / "minilab.log")
     log_run(RUNS, folder, config, f"full_run:{name}", len(order))
+    stop_on_signals()
     print(f"Full run {name}: {len(order)} tasks in a fixed random order (seed {seed}) → {folder}")
     batches(folder, manifest, workers, first, chunk)
 
@@ -449,6 +481,7 @@ def continue_(
     folder = run_dir(name)
     if not (folder / "full_run.json").exists():
         raise typer.BadParameter(f"No full run {name!r} in {FULL_RUNS}; see: python -m minilab.core.full_run list")
+    stop_on_signals()
     manifest = load_manifest(folder)
     if eval_timeout is not None:
         manifest["evaluation"]["timeout_minutes"] = eval_timeout

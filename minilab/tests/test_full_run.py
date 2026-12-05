@@ -1,7 +1,11 @@
 import json
+import os
 import random
+import signal
+import subprocess
 import sys
 import time
+from pathlib import Path
 
 import yaml
 from typer.testing import CliRunner
@@ -49,7 +53,7 @@ def setup(tmp_path, monkeypatch, n=8):
         },
     }
     (tmp_path / "test.yaml").write_text(yaml.safe_dump(config))
-    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{__import__('os').environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
     monkeypatch.chdir(tmp_path)
     return [r["instance_id"] for r in rows]
 
@@ -159,3 +163,43 @@ def test_hanging_evaluation_is_stopped_and_not_retried(tmp_path, monkeypatch):
     t0 = time.time()
     assert cli.invoke(app, ["continue", "fr4", "--next", "1"]).exit_code == 0
     assert time.time() - t0 < 5  # the timed-out evaluation is not retried
+
+
+def test_stopping_the_run_stops_its_evaluations(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch, n=2)
+    env = {
+        **os.environ,
+        "FAKE_GOLD_HANGS": "1",
+        "MSWEA_SILENT_STARTUP": "1",
+        "PYTHONPATH": str(Path(__file__).parents[2]),
+    }
+    cmd = [sys.executable, "-m", "minilab.core.full_run", "start", "fr5", "-c", "swebench.yaml", "-c", "test.yaml"]
+    cmd += [
+        "--subset",
+        str(tmp_path / "data"),
+        "--split",
+        "lite",
+        "--first",
+        "2",
+        "--eval-dir",
+        "ev",
+        "--eval-python",
+        sys.executable,
+    ]
+    run = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def gold_evaluators() -> list[str]:
+        out = subprocess.run(
+            ["pgrep", "-f", f"evaluation.evaluation.*{tmp_path}.*eval_gold"], capture_output=True, text=True
+        )
+        return out.stdout.split()
+
+    for _ in range(300):
+        if gold_evaluators():
+            break
+        time.sleep(0.1)
+    assert gold_evaluators(), "the hanging gold evaluation did not start"
+    run.send_signal(signal.SIGINT)
+    run.wait(timeout=30)
+    time.sleep(0.5)
+    assert gold_evaluators() == []
