@@ -11,10 +11,10 @@ the column header; "solved by none" counts only tasks whose gold patch passes on
 
 | task_type | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
-| bug_fix | 11% | 12% | 12% | 9% | 60% | 15% |
-| feature_request | 3% | 1% | 18% | 6% | 40% | 0% |
-| refactoring | 1% | 0% | 0% | 0% | 0% | 4% |
-| pending | 85% | 86% | 71% | 85% | 0% | 81% |
+| bug_fix | 66% | 72% | 59% | 60% | 60% | 58% |
+| feature_request | 31% | 24% | 41% | 34% | 40% | 38% |
+| refactoring | 2% | 2% | 0% | 0% | 0% | 4% |
+| other | 1% | 1% | 0% | 6% | 0% | 0% |
 
 | solved_by | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
@@ -31,19 +31,17 @@ the column header; "solved by none" counts only tasks whose gold patch passes on
 
 | description_quality | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
-| nl_enough | 6% | 6% | 18% | 8% | 40% | 8% |
-| repro | 7% | 6% | 6% | 8% | 40% | 8% |
-| partial_repro | 1% | 1% | 6% | 0% | 20% | 0% |
-| insufficient | 1% | 0% | 0% | 0% | 0% | 4% |
-| pending | 85% | 86% | 71% | 85% | 0% | 81% |
+| nl_enough | 39% | 38% | 41% | 45% | 40% | 35% |
+| repro | 52% | 56% | 47% | 43% | 40% | 42% |
+| partial_repro | 5% | 4% | 12% | 4% | 20% | 12% |
+| insufficient | 4% | 2% | 0% | 8% | 0% | 12% |
 
 | clarity | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
-| 0 | 5% | 4% | 12% | 6% | 40% | 4% |
-| 1 | 9% | 10% | 12% | 9% | 60% | 12% |
-| 2 | 0% | 0% | 0% | 0% | 0% | 4% |
-| 3 | 1% | 0% | 6% | 0% | 0% | 0% |
-| pending | 85% | 86% | 71% | 85% | 0% | 81% |
+| 0 | 35% | 50% | 41% | 23% | 40% | 23% |
+| 1 | 58% | 49% | 53% | 66% | 60% | 62% |
+| 2 | 4% | 0% | 0% | 6% | 0% | 12% |
+| 3 | 3% | 1% | 6% | 6% | 0% | 4% |
 
 | issue_words | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
@@ -62,27 +60,24 @@ the column header; "solved by none" counts only tasks whose gold patch passes on
 
 | location_file | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
-| nl_exact | 1% | 2% | 0% | 2% | 0% | 4% |
-| stack_trace | 1% | 1% | 0% | 0% | 0% | 0% |
-| keywords | 12% | 9% | 29% | 13% | 100% | 15% |
-| none | 1% | 1% | 0% | 0% | 0% | 0% |
-| pending | 85% | 86% | 71% | 85% | 0% | 81% |
+| nl_exact | 13% | 15% | 12% | 8% | 0% | 23% |
+| stack_trace | 11% | 19% | 12% | 9% | 0% | 12% |
+| keywords | 69% | 61% | 76% | 68% | 100% | 54% |
+| none | 7% | 5% | 0% | 15% | 0% | 12% |
 
 | location_function | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
-| nl_exact | 1% | 0% | 6% | 4% | 0% | 4% |
-| stack_trace | 0% | 0% | 0% | 0% | 0% | 0% |
-| keywords | 11% | 10% | 24% | 11% | 80% | 8% |
-| none | 2% | 4% | 0% | 0% | 20% | 8% |
-| pending | 85% | 86% | 71% | 85% | 0% | 81% |
+| nl_exact | 16% | 25% | 24% | 9% | 0% | 15% |
+| stack_trace | 8% | 12% | 6% | 8% | 0% | 12% |
+| keywords | 61% | 46% | 59% | 64% | 80% | 58% |
+| none | 15% | 16% | 12% | 19% | 20% | 15% |
 
 | location_line | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
-| nl_exact | 1% | 2% | 0% | 0% | 0% | 4% |
-| stack_trace | 0% | 0% | 0% | 0% | 0% | 0% |
-| keywords | 0% | 0% | 0% | 2% | 0% | 0% |
-| none | 13% | 11% | 29% | 13% | 100% | 15% |
-| pending | 85% | 86% | 71% | 85% | 0% | 81% |
+| nl_exact | 9% | 12% | 12% | 4% | 0% | 19% |
+| stack_trace | 9% | 14% | 12% | 8% | 0% | 8% |
+| keywords | 3% | 2% | 6% | 2% | 0% | 0% |
+| none | 79% | 71% | 71% | 87% | 100% | 73% |
 
 | mentions_gold_file | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
@@ -96,12 +91,11 @@ the column header; "solved by none" counts only tasks whose gold patch passes on
 
 | solution_in_description | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
-| none | 8% | 9% | 12% | 8% | 40% | 8% |
-| partial | 5% | 2% | 12% | 6% | 40% | 12% |
-| complete_nl | 1% | 2% | 0% | 0% | 20% | 0% |
-| exact_patch | 0% | 0% | 0% | 2% | 0% | 0% |
-| misleading | 0% | 0% | 6% | 0% | 0% | 0% |
-| pending | 85% | 86% | 71% | 85% | 0% | 81% |
+| none | 45% | 48% | 29% | 43% | 40% | 35% |
+| partial | 37% | 25% | 47% | 38% | 40% | 50% |
+| complete_nl | 14% | 25% | 6% | 11% | 20% | 8% |
+| exact_patch | 1% | 2% | 0% | 2% | 0% | 4% |
+| misleading | 3% | 0% | 18% | 6% | 0% | 4% |
 
 | has_code_block | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
