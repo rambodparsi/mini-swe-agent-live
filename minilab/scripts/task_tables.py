@@ -28,7 +28,9 @@ LABELS = {  # classes of minilab/scripts/label_tasks.py (sources in minilab/conf
     "location_line": LOCATION,
     "clarity": ["0", "1", "2", "3"],
 }
-TRACEBACK = re.compile(r"Traceback \(most recent call last\)|^\s*File \".+\", line \d+", re.M)
+TRACEBACK = re.compile(
+    r'Traceback \(most recent call last\)|File \\?"[^"\n]+\\?", line \d+'
+)  # also inside logs with escaped quotes
 EXPECTED = re.compile(r"\bexpected\b", re.I)
 ACTUAL = re.compile(r"\bactual(ly)?\b|\binstead\b|\bbut (it )?(got|get|returns?|gives?)\b", re.I)
 LINK = re.compile(r"github\.com/[\w.-]+/[\w.-]+/(pull|commit|compare)/", re.I)
@@ -64,6 +66,13 @@ def patch_scope(patch: str) -> dict:
         elif line.startswith("-") and not line.startswith("---"):
             removed += 1
     return {"files": files, "functions": functions, "hunks": hunks, "added": added, "removed": removed}
+
+
+def mentions_file(path: str, text: str) -> bool:
+    """The file name (core.py) or its dotted module name (pkg.core, at least two parts) appears in the text."""
+    parts = path.removesuffix(".py").split("/")
+    module = ".".join(parts[-2:]) if path.endswith(".py") and len(parts) > 1 else None
+    return Path(path).name in text or bool(module and re.search(rf"\b{re.escape(module)}\b", text))
 
 
 def first_prompt(folder: Path, task: str) -> str | None:
@@ -171,7 +180,7 @@ def main(
             "issue_words": len(issue.split()),
             # T3
             **{f"location_{g}": labels.at[task, f"location_{g}"] or "pending" for g in ["file", "function", "line"]},
-            "mentions_gold_file": any(Path(f).name in issue for f in gold["files"]),
+            "mentions_gold_file": any(mentions_file(f, issue) for f in gold["files"]),
             "mentions_gold_function": any(re.search(rf"\b{re.escape(n)}\b", issue) for n in names),
             "solution_in_description": labels.at[task, "solution_in_description"] or "pending",
             "has_code_block": "```" in issue,

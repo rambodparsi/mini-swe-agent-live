@@ -86,8 +86,8 @@ the column header; "solved by none" counts only tasks whose gold patch passes on
 
 | mentions_gold_file | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
-| False | 77% | 70% | 76% | 85% | 100% | 69% |
-| True | 23% | 30% | 24% | 15% | 0% | 31% |
+| False | 71% | 59% | 71% | 74% | 100% | 65% |
+| True | 29% | 41% | 29% | 26% | 0% | 35% |
 
 | mentions_gold_function | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
