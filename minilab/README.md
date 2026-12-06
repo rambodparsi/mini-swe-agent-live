@@ -57,6 +57,7 @@ minilab/
 │   ├── make_pilot.py         seeded pilot sample, spread over repositories
 │   ├── evaluate.sh           SWE-bench-Live evaluation of run folders → <run>/eval/
 │   ├── leaderboard_tables.py per-task tables of leaderboard submissions: resolved, trajectory available
+│   ├── export_run.py         a full run in the leaderboard layout → agent_runs/<name>/ (preds, trajs, results)
 │   └── smoke.sh              dataset check → gold patches → agent → evaluation, on the first N instances
 └── tests/                    equivalence with plain mini, hooks, prompt sections, helper LLM, runner, check
 ```
