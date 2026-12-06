@@ -9,15 +9,18 @@ so both can be compared with the same tools:
 ├── README.md                 model, settings, headline numbers
 ├── preds/preds.json          the patch of every task
 ├── trajs/<task>.traj.json    the full trajectory of every task
-└── results/
-    ├── results.json          evaluation of the patches (format of the SWE-bench-Live evaluator)
-    └── gold_results.json     evaluation of the dataset's gold patches on the same machine
+└── results/results.json      evaluation of the patches (format of the SWE-bench-Live evaluator)
+
+gold_patch/                   the dataset's gold (reference) patches, same layout without trajs/:
+├── README.md                 evaluated on the same machine, in the same run, in the same Docker images
+├── preds/preds.json
+└── results/results.json      a failing gold patch = a task no agent can resolve on that machine
 ```
 
 Export a finished full run:
 
 ```bash
-python -m minilab.scripts.export_run runs/full_runs/<full run> agent_runs/<name>
+python -m minilab.scripts.export_run runs/full_runs/<full run> agent_runs/<name>    # also writes agent_runs/gold_patch
 ```
 
 Per-task tables against the leaderboard (copy or link the folder next to the submissions, or pass both folders to

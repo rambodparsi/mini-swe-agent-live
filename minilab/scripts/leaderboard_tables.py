@@ -40,6 +40,8 @@ def statuses(sub: Path) -> dict[str, str]:
 
 def trajectories(sub: Path) -> dict[str, str]:
     """Trajectory format per task: 'folder' for a per-task folder, else the file extension."""
+    if not (sub / "trajs").is_dir():
+        return {}
     return {p.name.split(".")[0]: "folder" if p.is_dir() else p.suffix.lstrip(".") for p in (sub / "trajs").iterdir()}
 
 

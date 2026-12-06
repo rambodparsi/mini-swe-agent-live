@@ -37,7 +37,13 @@ for task in args.instance_ids:
 def setup(tmp_path, monkeypatch, n=8):
     (tmp_path / "data" / "data").mkdir(parents=True)
     rows = [
-        {"instance_id": f"repo__x-{i}", "problem_statement": "Fix it", "docker_image": f"img/x-{i}"} for i in range(n)
+        {
+            "instance_id": f"repo__x-{i}",
+            "problem_statement": "Fix it",
+            "docker_image": f"img/x-{i}",
+            "patch": f"gold fix {i}",
+        }
+        for i in range(n)
     ]
     (tmp_path / "data" / "data" / "lite-00000-of-00001.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     (tmp_path / "ev" / "evaluation").mkdir(parents=True)
