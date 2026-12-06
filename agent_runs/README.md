@@ -11,6 +11,9 @@ layout so they can be compared task by task with the same tools: our mini-SWE-ag
 | [`ami-agent`](ami-agent) | ami-agent v0.7.0, Claude Opus 4.6 · leaderboard submission | 189/300 (63.0%) | 174/274 (63.5%) | 290 (`.json`) |
 | [`tianxicode_deepseek-flash`](tianxicode_deepseek-flash) | TianxiCode, DeepSeek Flash · leaderboard submission | 213/300 (71.0%) | 208/274 (75.9%) | 300 (one folder each) |
 
+**Per-task tables:** [`TABLES.md`](TABLES.md): every task, tasks solved by all or none of the agents, mini-SWE-agent
+against the other two, and TianxiCode against ami-agent, each with the gold patch.
+
 How to read it:
 
 - **Gold patch:** 26 tasks fail on our server even with the reference fix (e.g. tests that need the internet), so no
@@ -38,10 +41,10 @@ Export a finished full run:
 python -m minilab.scripts.export_run runs/full_runs/<full run> agent_runs/<name>    # also writes agent_runs/gold_patch
 ```
 
-Per-task tables over all folders (which agent resolved which task, which has a trajectory, pairs of agents):
+Rebuild [`TABLES.md`](TABLES.md) after adding or changing a folder (`--focus` and `--pair` choose the comparisons):
 
 ```bash
-python -m minilab.scripts.leaderboard_tables agent_runs
+python -m minilab.scripts.agent_tables agent_runs
 ```
 
 The evaluator's raw test logs are not exported.
