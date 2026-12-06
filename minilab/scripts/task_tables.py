@@ -3,8 +3,8 @@
 python -m minilab.scripts.task_tables          # dataset/SWE-bench-Live_lite + agent_runs/ → task_analysis/
 
 T1 task profile · T2 description quality · T3 help in the description · T4 fix scope (gold patch) · T5 extra context.
-Scripted columns are filled for every task; LLM-labelled columns (task type, description quality, solution in the
-description, location information, clarity) are read from task_analysis/labels.csv when it has a value, else "pending".
+Scripted columns are filled for every task; LLM-labelled columns (task type, clarity, description quality, solution in
+the description, location at file/function/line; see minilab/scripts/label_tasks.py) are read from task_analysis/labels.csv when it has a value, else "pending".
 Writes T1_task_profile.csv … T5_extra_context.csv and TASK_TABLES.md (summaries per outcome group).
 """
 
@@ -18,11 +18,14 @@ import typer
 from minilab.scripts.leaderboard_tables import statuses
 
 app = typer.Typer(add_completion=False)
-LABELS = {
-    "task_type": ["bug", "feature", "refactor", "question"],
-    "description_quality": ["repro", "partial_repro", "nl_enough", "insufficient"],
+LOCATION = ["nl_exact", "stack_trace", "keywords", "none"]
+LABELS = {  # classes of minilab/scripts/label_tasks.py (sources in minilab/configs/labeling/)
+    "task_type": ["bug_fix", "feature_request", "refactoring", "other"],
+    "description_quality": ["nl_enough", "repro", "partial_repro", "insufficient"],
     "solution_in_description": ["none", "partial", "complete_nl", "exact_patch", "misleading"],
-    "location_info": ["nl_exact", "stack_trace", "keywords", "none"],
+    "location_file": LOCATION,
+    "location_function": LOCATION,
+    "location_line": LOCATION,
     "clarity": ["0", "1", "2", "3"],
 }
 TRACEBACK = re.compile(r"Traceback \(most recent call last\)|^\s*File \".+\", line \d+", re.M)
@@ -89,7 +92,10 @@ def summary(df: pd.DataFrame, groups: dict[str, pd.Series], column: str) -> str:
     if s.dtype == bool or column in LABELS or not pd.api.types.is_numeric_dtype(s):
         if (s == "pending").all():
             return f"`{column}`: pending (LLM label, see labels.csv)"
-        order = [c for c in LABELS.get(column, sorted(s.astype(str).unique())) if c in set(s.astype(str))]
+        present = set(s.astype(str))
+        order = [c for c in LABELS.get(column, sorted(present)) if c in present] + ["pending"] * (
+            "pending" in present and column in LABELS
+        )
         for value in order:
             cells = []
             for m in groups.values():
@@ -125,7 +131,12 @@ def main(
     labels_file = out / "labels.csv"
     if not labels_file.exists():
         pd.DataFrame({"instance_id": sorted(rows), **{c: "" for c in LABELS}}).to_csv(labels_file, index=False)
-    labels = pd.read_csv(labels_file, dtype=str).fillna("").set_index("instance_id")
+    labels = (
+        pd.read_csv(labels_file, dtype=str)
+        .fillna("")
+        .set_index("instance_id")
+        .reindex(columns=list(LABELS), fill_value="")
+    )
 
     records = []
     for task in sorted(rows):
@@ -159,7 +170,7 @@ def main(
             "clarity": labels.at[task, "clarity"] or "pending",
             "issue_words": len(issue.split()),
             # T3
-            "location_info": labels.at[task, "location_info"] or "pending",
+            **{f"location_{g}": labels.at[task, f"location_{g}"] or "pending" for g in ["file", "function", "line"]},
             "mentions_gold_file": any(Path(f).name in issue for f in gold["files"]),
             "mentions_gold_function": any(re.search(rf"\b{re.escape(n)}\b", issue) for n in names),
             "solution_in_description": labels.at[task, "solution_in_description"] or "pending",
@@ -198,7 +209,7 @@ def main(
     tables = {
         "T1_task_profile": ["repo", "task_type", *[f"solved_{a}" for a in agents], "solved_by", "gold_passes", "group"],
         "T2_description_quality": ["description_quality", "clarity", "issue_words", "issue_words_quartile"],
-        "T3_help_in_description": ["location_info", "mentions_gold_file", "mentions_gold_function", "solution_in_description",
+        "T3_help_in_description": ["location_file", "location_function", "location_line", "mentions_gold_file", "mentions_gold_function", "solution_in_description",
                                    "has_code_block", "has_traceback", "has_expected_actual", "has_pr_or_commit_link"],
         "T4_fix_scope": ["gold_files", "gold_py_files", "gold_hunks", "gold_lines_added", "gold_lines_removed",
                          "gold_functions", "multi_file", "test_patch_files", "fail_to_pass", "pass_to_pass"],

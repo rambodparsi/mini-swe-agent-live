@@ -43,7 +43,11 @@ the column header; "solved by none" counts only tasks whose gold patch passes on
 
 *Does the issue give away where or how to fix it?* Data: [`T3_help_in_description.csv`](T3_help_in_description.csv)
 
-`location_info`: pending (LLM label, see labels.csv)
+`location_file`: pending (LLM label, see labels.csv)
+
+`location_function`: pending (LLM label, see labels.csv)
+
+`location_line`: pending (LLM label, see labels.csv)
 
 | mentions_gold_file | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|

@@ -61,6 +61,7 @@ minilab/
 │   ├── agent_tables.py       per-task tables: one agent vs others, with the gold patch → agent_runs/TABLES.md
 │   ├── save_dataset.py       the pinned dataset split as a table in the repo → dataset/<name>_<split>/ (csv, jsonl, parquet)
 │   ├── task_tables.py        task features T1–T5 by outcome group → task_analysis/ (CSV per table + TASK_TABLES.md)
+│   ├── label_tasks.py        LLM labels for the task tables, one run per table (prompts in configs/labeling/)
 │   └── smoke.sh              dataset check → gold patches → agent → evaluation, on the first N instances
 └── tests/                    equivalence with plain mini, hooks, prompt sections, helper LLM, runner, check
 ```
