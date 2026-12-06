@@ -17,7 +17,8 @@ import typer
 from minilab.core.full_run import load_rows
 
 app = typer.Typer(add_completion=False)
-SECRET = re.compile(r"sk-[A-Za-z0-9_-]{20,}")
+# an OpenAI-style key: "sk-" at the start of a token (not the end of words like "task-" or "disk-"), key-length
+SECRET = re.compile(r"(?<![A-Za-z0-9_-])sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{32,}")
 
 
 def results(tasks: list[str], patches: dict[str, str], eval_dir: Path) -> dict:

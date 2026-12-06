@@ -1,9 +1,11 @@
 import json
 import sys
 
+import pytest
 from typer.testing import CliRunner
 
 from minilab.core.full_run import app as full_run
+from minilab.scripts.export_run import SECRET
 from minilab.scripts.export_run import app as export
 from minilab.scripts.leaderboard_tables import app as tables
 from minilab.tests.test_full_run import setup
@@ -59,3 +61,17 @@ def test_export_matches_the_leaderboard_layout(tmp_path, monkeypatch):
     page = (out.parent / "TABLES.md").read_text()
     assert "| gold_patch | **6** (75.0%) | 2 | 0 | 0 | 0 | 0/8 |  |" in page
     assert "| mini-swe-agent_test | **3** (37.5%) | 4 | 0 | 1 | 0 | 8/8 | json |" in page
+
+
+@pytest.mark.parametrize(
+    ("text", "is_key"),
+    [
+        ("OPENAI_API_KEY=sk-" + "A1b2C3d4" * 6, True),
+        ('"sk-proj-' + "Xy9_" * 20 + '"', True),
+        ("arn:aws:ecs:us-east-1:123:task-definition-my-service-template-v2", False),
+        ("ebs-disk-encryption-configuration-enabled-true", False),
+        ("sk-short", False),
+    ],
+)
+def test_secret_check_flags_keys_not_words(text, is_key):
+    assert bool(SECRET.search(text)) == is_key
