@@ -9,7 +9,12 @@ the column header; "solved by none" counts only tasks whose gold patch passes on
 
 *What is this task, and how did agents do on it?* Data: [`T1_task_profile.csv`](T1_task_profile.csv)
 
-`task_type`: pending (LLM label, see labels.csv)
+| task_type | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
+|---|---|---|---|---|---|---|
+| bug_fix | 11% | 12% | 12% | 9% | 60% | 15% |
+| feature_request | 3% | 1% | 18% | 6% | 40% | 0% |
+| refactoring | 1% | 0% | 0% | 0% | 0% | 4% |
+| pending | 85% | 86% | 71% | 85% | 0% | 81% |
 
 | solved_by | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
@@ -24,9 +29,21 @@ the column header; "solved by none" counts only tasks whose gold patch passes on
 
 *Can the problem be understood from the issue?* Data: [`T2_description_quality.csv`](T2_description_quality.csv)
 
-`description_quality`: pending (LLM label, see labels.csv)
+| description_quality | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
+|---|---|---|---|---|---|---|
+| nl_enough | 6% | 6% | 18% | 8% | 40% | 8% |
+| repro | 7% | 6% | 6% | 8% | 40% | 8% |
+| partial_repro | 1% | 1% | 6% | 0% | 20% | 0% |
+| insufficient | 1% | 0% | 0% | 0% | 0% | 4% |
+| pending | 85% | 86% | 71% | 85% | 0% | 81% |
 
-`clarity`: pending (LLM label, see labels.csv)
+| clarity | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
+|---|---|---|---|---|---|---|
+| 0 | 5% | 4% | 12% | 6% | 40% | 4% |
+| 1 | 9% | 10% | 12% | 9% | 60% | 12% |
+| 2 | 0% | 0% | 0% | 0% | 0% | 4% |
+| 3 | 1% | 0% | 6% | 0% | 0% | 0% |
+| pending | 85% | 86% | 71% | 85% | 0% | 81% |
 
 | issue_words | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
@@ -43,11 +60,29 @@ the column header; "solved by none" counts only tasks whose gold patch passes on
 
 *Does the issue give away where or how to fix it?* Data: [`T3_help_in_description.csv`](T3_help_in_description.csv)
 
-`location_file`: pending (LLM label, see labels.csv)
+| location_file | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
+|---|---|---|---|---|---|---|
+| nl_exact | 1% | 2% | 0% | 2% | 0% | 4% |
+| stack_trace | 1% | 1% | 0% | 0% | 0% | 0% |
+| keywords | 12% | 9% | 29% | 13% | 100% | 15% |
+| none | 1% | 1% | 0% | 0% | 0% | 0% |
+| pending | 85% | 86% | 71% | 85% | 0% | 81% |
 
-`location_function`: pending (LLM label, see labels.csv)
+| location_function | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
+|---|---|---|---|---|---|---|
+| nl_exact | 1% | 0% | 6% | 4% | 0% | 4% |
+| stack_trace | 0% | 0% | 0% | 0% | 0% | 0% |
+| keywords | 11% | 10% | 24% | 11% | 80% | 8% |
+| none | 2% | 4% | 0% | 0% | 20% | 8% |
+| pending | 85% | 86% | 71% | 85% | 0% | 81% |
 
-`location_line`: pending (LLM label, see labels.csv)
+| location_line | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
+|---|---|---|---|---|---|---|
+| nl_exact | 1% | 2% | 0% | 0% | 0% | 4% |
+| stack_trace | 0% | 0% | 0% | 0% | 0% | 0% |
+| keywords | 0% | 0% | 0% | 2% | 0% | 0% |
+| none | 13% | 11% | 29% | 13% | 100% | 15% |
+| pending | 85% | 86% | 71% | 85% | 0% | 81% |
 
 | mentions_gold_file | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
@@ -59,7 +94,14 @@ the column header; "solved by none" counts only tasks whose gold patch passes on
 | False | 64% | 59% | 65% | 64% | 100% | 58% |
 | True | 36% | 41% | 35% | 36% | 0% | 42% |
 
-`solution_in_description`: pending (LLM label, see labels.csv)
+| solution_in_description | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
+|---|---|---|---|---|---|---|
+| none | 8% | 9% | 12% | 8% | 40% | 8% |
+| partial | 5% | 2% | 12% | 6% | 40% | 12% |
+| complete_nl | 1% | 2% | 0% | 0% | 20% | 0% |
+| exact_patch | 0% | 0% | 0% | 2% | 0% | 0% |
+| misleading | 0% | 0% | 6% | 0% | 0% | 0% |
+| pending | 85% | 86% | 71% | 85% | 0% | 81% |
 
 | has_code_block | all (n=300) | solved by all (n=80) | solved by none (gold passes) (n=17) | only mini-swe-agent_gpt-6.1-sol missed (n=53) | only mini-swe-agent_gpt-6.1-sol solved (n=5) | gold fails here (n=26) |
 |---|---|---|---|---|---|---|
