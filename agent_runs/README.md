@@ -17,6 +17,20 @@ gold_patch/                   the dataset's gold (reference) patches, same layou
 └── results/results.json      a failing gold patch = a task no agent can resolve on that machine
 ```
 
+## Contents
+
+| Folder | Agent | Source |
+|---|---|---|
+| `mini-swe-agent_gpt-6.1-sol` | mini-SWE-agent (this repo), plain B0 setup, model `openai/gpt-6.1-sol` | full run on our server |
+| `gold_patch` | the dataset's reference patches (no agent, no trajectories) | evaluated in the same full run |
+| `ami-agent` | ami-agent v0.7.0, Claude Opus 4.6 | SWE-bench-Live leaderboard submission |
+| `tianxicode_deepseek-flash` | TianxiCode, DeepSeek Flash | SWE-bench-Live leaderboard submission |
+
+The two leaderboard submissions are copies of the folders in
+[`patch_diff/mini-swe-agent_vs_leaderboards_preds_and_trajs`](../patch_diff/mini-swe-agent_vs_leaderboards_preds_and_trajs)
+(source, commit and MIT license there). Their `results/results.json` comes from their own evaluation on their own
+machines, not from our server; only our run has a gold-patch check on the same machine.
+
 Export a finished full run:
 
 ```bash
