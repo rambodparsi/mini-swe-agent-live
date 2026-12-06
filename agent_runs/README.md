@@ -1,35 +1,36 @@
-# Agent runs (exported)
+# Agent runs on SWE-bench-Live lite
 
-Full runs of this repository's agents on SWE-bench-Live, exported in the layout of the leaderboard submissions in
-[`patch_diff/mini-swe-agent_vs_leaderboards_preds_and_trajs`](../patch_diff/mini-swe-agent_vs_leaderboards_preds_and_trajs),
-so both can be compared with the same tools:
+Runs of different agents on the same 300 tasks of SWE-bench-Live **lite** (dataset revision `babb27e`), all in one
+layout so they can be compared task by task with the same tools: our mini-SWE-agent full run, the dataset's gold
+(reference) patches evaluated on our server, and two leaderboard submissions.
+
+| Folder | What it is | Resolved | Resolved among the 274 tasks whose gold patch passes on our server | Trajectories |
+|---|---|---|---|---|
+| [`mini-swe-agent_gpt-6.1-sol`](mini-swe-agent_gpt-6.1-sol) | mini-SWE-agent (this repo), plain B0 setup, `openai/gpt-6.1-sol` · our server | **123/300 (41.0%)** | **122/274 (44.5%)** | 300 (`.traj.json`) |
+| [`gold_patch`](gold_patch) | the dataset's reference patches, no agent · evaluated in our full run | 274/300 (91.3%) | 274/274 | none |
+| [`ami-agent`](ami-agent) | ami-agent v0.7.0, Claude Opus 4.6 · leaderboard submission | 189/300 (63.0%) | 174/274 (63.5%) | 290 (`.json`) |
+| [`tianxicode_deepseek-flash`](tianxicode_deepseek-flash) | TianxiCode, DeepSeek Flash · leaderboard submission | 213/300 (71.0%) | 208/274 (75.9%) | 300 (one folder each) |
+
+How to read it:
+
+- **Gold patch:** 26 tasks fail on our server even with the reference fix (e.g. tests that need the internet), so no
+  agent can resolve them there. The fair rate for our run is the one among the 274 tasks whose gold patch passes.
+- **Leaderboard submissions** were evaluated on their own machines (their `results/results.json`, copied unchanged), not
+  on ours. Their second number only restricts their own results to our 274 tasks; it is not a re-evaluation. ami-agent
+  resolved 15 and TianxiCode 5 of the 26 tasks whose gold patch fails on our server, which shows that some test
+  outcomes depend on the machine.
+- The leaderboard folders are copies of [`patch_diff/mini-swe-agent_vs_leaderboards_preds_and_trajs`](../patch_diff/mini-swe-agent_vs_leaderboards_preds_and_trajs)
+  (source repository, commit and MIT license there).
+
+Every folder has the same layout (trajectory formats differ by agent):
 
 ```
-<run>/
-├── README.md                 model, settings, headline numbers
+<folder>/
+├── README.md                 (our exports) model, settings, headline numbers
 ├── preds/preds.json          the patch of every task
-├── trajs/<task>.traj.json    the full trajectory of every task
-└── results/results.json      evaluation of the patches (format of the SWE-bench-Live evaluator)
-
-gold_patch/                   the dataset's gold (reference) patches, same layout without trajs/:
-├── README.md                 evaluated on the same machine, in the same run, in the same Docker images
-├── preds/preds.json
-└── results/results.json      a failing gold patch = a task no agent can resolve on that machine
+├── trajs/                    one trajectory per task (missing for gold_patch)
+└── results/results.json      evaluation in the format of the SWE-bench-Live evaluator (success_ids = resolved)
 ```
-
-## Contents
-
-| Folder | Agent | Source |
-|---|---|---|
-| `mini-swe-agent_gpt-6.1-sol` | mini-SWE-agent (this repo), plain B0 setup, model `openai/gpt-6.1-sol` | full run on our server |
-| `gold_patch` | the dataset's reference patches (no agent, no trajectories) | evaluated in the same full run |
-| `ami-agent` | ami-agent v0.7.0, Claude Opus 4.6 | SWE-bench-Live leaderboard submission |
-| `tianxicode_deepseek-flash` | TianxiCode, DeepSeek Flash | SWE-bench-Live leaderboard submission |
-
-The two leaderboard submissions are copies of the folders in
-[`patch_diff/mini-swe-agent_vs_leaderboards_preds_and_trajs`](../patch_diff/mini-swe-agent_vs_leaderboards_preds_and_trajs)
-(source, commit and MIT license there). Their `results/results.json` comes from their own evaluation on their own
-machines, not from our server; only our run has a gold-patch check on the same machine.
 
 Export a finished full run:
 
@@ -37,5 +38,10 @@ Export a finished full run:
 python -m minilab.scripts.export_run runs/full_runs/<full run> agent_runs/<name>    # also writes agent_runs/gold_patch
 ```
 
-Per-task tables against the leaderboard (copy or link the folder next to the submissions, or pass both folders to
-`minilab.scripts.leaderboard_tables`). The evaluator's raw test logs are not exported.
+Per-task tables over all folders (which agent resolved which task, which has a trajectory, pairs of agents):
+
+```bash
+python -m minilab.scripts.leaderboard_tables agent_runs
+```
+
+The evaluator's raw test logs are not exported.
