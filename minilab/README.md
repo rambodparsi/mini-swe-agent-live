@@ -45,6 +45,7 @@ minilab/
 │   ├── patch_view.py         GitHub-style HTML pages comparing every run's patch with the reference fix
 │   ├── measures.py           outcome, compute and process measures of one trajectory
 │   └── report.py             per-task table, per-condition summary, paired comparisons vs the baseline
+├── difftest/                 differential test generation; static.py = Stage 1 file kinds, canonical form, entities, clone types
 ├── tasks_agents/             three-level analysis of tasks, agents and tasks × agents → tasks_agents_analysis/
 │   ├── data.py               loads dataset, task tables, labels and agent_runs/ into a task table and a run table
 │   ├── plotting.py           shared figure style (matplotlib) and plot helpers
@@ -72,6 +73,7 @@ minilab/
 │   ├── label_tasks.py        LLM labels for the task tables, one run per table (prompts in configs/labeling/)
 │   ├── tasks_agents_analysis.py  the three-level analysis → tasks_agents_analysis/ (see below)
 │   ├── sample_tasks.py       stratified task sample by issue features → diff_test_generation/sampling/
+│   ├── difftest_stage1.py    Stage 1 on the sample: static patch comparison, stopped/testable pairs → diff_test_generation/stage1/
 │   └── smoke.sh              dataset check → gold patches → agent → evaluation, on the first N instances
 └── tests/                    equivalence with plain mini, hooks, prompt sections, helper LLM, runner, check
 ```
