@@ -45,6 +45,14 @@ minilab/
 │   ├── patch_view.py         GitHub-style HTML pages comparing every run's patch with the reference fix
 │   ├── measures.py           outcome, compute and process measures of one trajectory
 │   └── report.py             per-task table, per-condition summary, paired comparisons vs the baseline
+├── tasks_agents/             three-level analysis of tasks, agents and tasks × agents → tasks_agents_analysis/
+│   ├── data.py               loads dataset, task tables, labels and agent_runs/ into a task table and a run table
+│   ├── plotting.py           shared figure style (matplotlib) and plot helpers
+│   ├── tasks.py              Level 1 analyses (1.1–1.12): one function each, saves figures, returns tables and values
+│   ├── agents.py             Level 2 analyses (2.1–2.12)
+│   ├── tasks_agents.py       Level 3 analyses (3.1–3.12)
+│   ├── analyses.yaml         text of every analysis: question, reason, method, how to read, result (Jinja)
+│   └── *.md.j2               layout of the analysis, level and index READMEs
 ├── modules/                  research modules (Requirements, Planning, Testing, Review); registry in __init__.py
 ├── configs/
 │   ├── swelive.yaml          SWE-bench-Live settings, used on top of the built-in swebench.yaml
@@ -62,6 +70,7 @@ minilab/
 │   ├── save_dataset.py       the pinned dataset split as a table in the repo → dataset/<name>_<split>/ (csv, jsonl, parquet)
 │   ├── task_tables.py        task features T1–T5 by outcome group → task_analysis/ (CSV per table + TASK_TABLES.md)
 │   ├── label_tasks.py        LLM labels for the task tables, one run per table (prompts in configs/labeling/)
+│   ├── tasks_agents_analysis.py  the three-level analysis → tasks_agents_analysis/ (see below)
 │   └── smoke.sh              dataset check → gold patches → agent → evaluation, on the first N instances
 └── tests/                    equivalence with plain mini, hooks, prompt sections, helper LLM, runner, check
 ```
@@ -262,6 +271,31 @@ the output: `command_not_found`, `timeout`, `syntax_error`, `import_error`, `tes
 Navigation is almost never a turn's category in mini, because `cd` is always chained with another command.
 Explored files are path-like arguments of exploration commands (approximate); modified files come from the patch.
 Check the rules once on a sample of `classification_audit.csv` before relying on them for a new model.
+
+## Tasks and agents analysis (three levels)
+
+Level 1 describes the tasks, Level 2 the agents in `agent_runs/`, Level 3 explains which task properties make which
+agent succeed. Every analysis gets a folder with a `README.md` (question, reason, method, figures, result, tables with
+how-to-read notes), its figures (PNG) and all its tables (CSV):
+
+```bash
+pip install -e '.[analysis]'                                  # pandas, matplotlib, scipy, statsmodels, scikit-learn
+python -m minilab.scripts.tasks_agents_analysis               # all 34 analyses → tasks_agents_analysis/ (~20 s)
+python -m minilab.scripts.tasks_agents_analysis --only 3.6    # one analysis
+```
+
+```
+tasks_agents_analysis/
+├── README.md                       index: data, caveats, one-line answer per analysis
+├── tasks_analysis/                 Level 1 (1.1–1.12)
+│   ├── README.md
+│   └── 1.3_fix_size/               README.md, fix_size.png, summary.csv, largest.csv, smallest.csv
+├── agents_analysis/                Level 2 (2.1–2.12)
+└── tasks_agents_analysis/          Level 3 (3.1–3.12)
+```
+
+To change a text, edit `minilab/tasks_agents/analyses.yaml` (numbers are filled in at run time); to change a figure
+or a table, edit the analysis function in `tasks.py`, `agents.py` or `tasks_agents.py`.
 
 ## Patch pages
 
