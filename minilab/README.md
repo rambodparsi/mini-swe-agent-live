@@ -71,6 +71,7 @@ minilab/
 │   ├── task_tables.py        task features T1–T5 by outcome group → task_analysis/ (CSV per table + TASK_TABLES.md)
 │   ├── label_tasks.py        LLM labels for the task tables, one run per table (prompts in configs/labeling/)
 │   ├── tasks_agents_analysis.py  the three-level analysis → tasks_agents_analysis/ (see below)
+│   ├── sample_tasks.py       stratified task sample by issue features → diff_test_generation/sampling/
 │   └── smoke.sh              dataset check → gold patches → agent → evaluation, on the first N instances
 └── tests/                    equivalence with plain mini, hooks, prompt sections, helper LLM, runner, check
 ```
@@ -296,6 +297,14 @@ tasks_agents_analysis/
 
 To change a text, edit `minilab/tasks_agents/analyses.yaml` (numbers are filled in at run time); to change a figure
 or a table, edit the analysis function in `tasks.py`, `agents.py` or `tasks_agents.py`.
+
+## Stratified task sample
+
+`python -m minilab.scripts.sample_tasks` draws 10 tasks from the 80 that the gold patch and all three agents solve
+(`--pool gold`: from the gold-passing tasks), stratified by task type × clarity, both judged from the issue text only,
+with proportional (largest-remainder) allocation and constraints on repository, issue length, traceback and month.
+Output in `diff_test_generation/sampling/`: profiles of all tasks and of the pool, the strata, the sample and
+`3_sample/sample_instances.txt`.
 
 ## Patch pages
 
