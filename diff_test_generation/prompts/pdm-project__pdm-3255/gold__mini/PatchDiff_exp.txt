@@ -1,0 +1,330 @@
+Based on the provided code and patch details, carefully analyze the two patches step-by-step to determine if there is any semantic difference between them. Use Chain of Thought (CoT) reasoning to walk through your thought process, analyzing the relationship between the specified function to be tested and the patch modified functions. Investigate how the changes made to the modified functions affect the behavior of the specified function to be tested.
+Once the relationship and impact are clear, create a new test file that targets the specified function and semantically differentiates between the patches (passes with one patch but fails with the other). The test should use only assertions (without printing output) and explain why the behavior of the specified function changes under each patch.
+You are encouraged to generate as many test functions as you can in the test file to elicit a distinction.
+Note that you should never ask for additional information.
+Some example test files and corresponding call traces are provided for you to understand the system. 
+Here is the information you need to complete this task:
+
+Functions you should test with:
+
+src/pdm/cli/commands/publish/repository.py - Repository::__init__
+
+Relevant files:
+[src/pdm/cli/commands/publish/repository.py]
+from __future__ import annotations
+import os
+from typing import TYPE_CHECKING, Any, Iterable, cast
+from urllib.parse import urlparse, urlunparse
+import httpx
+from rich.progress import BarColumn, DownloadColumn, TimeRemainingColumn, TransferSpeedColumn
+from pdm import termui
+from pdm.cli.commands.publish.package import PackageFile
+from pdm.exceptions import PdmUsageError
+from pdm.project import Project
+from pdm.project.config import DEFAULT_REPOSITORIES
+if TYPE_CHECKING:
+    from typing import Callable, Self
+    from httpx import Response
+    from httpx._multipart import MultipartStream
+    from pdm._types import RepositoryConfig
+class Repository:
+    def __init__(self, project: Project, config: RepositoryConfig) -> None:
+        self.url = cast(str, config.url)
+        self.session = project.environment._build_session([config])
+        self._credentials_to_save: tuple[str, str, str] | None = None
+        self.ui = project.core.ui
+        username, password = self._ensure_credentials(config.username, config.password)
+        self.session.auth = (username, password)
+
+
+[src/pdm/pytest.py]
+"""
+Some reusable fixtures for `pytest`.
++++ 2.4.0
+To enable them in your test, add `pdm.pytest` as a plugin.
+You can do so in your root `conftest.py`:
+```python title="conftest.py"
+# single plugin
+pytest_plugins = "pytest.plugin"
+# many plugins
+pytest_plugins = [
+    ...
+    "pdm.pytest",
+    ...
+]
+```
+"""
+from __future__ import annotations
+import collections.abc
+import json
+import os
+import shutil
+import sys
+from dataclasses import dataclass
+from io import StringIO
+from pathlib import Path
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    Generator,
+    Iterable,
+    Iterator,
+    Mapping,
+    MutableMapping,
+    Tuple,
+    Union,
+    cast,
+)
+import httpx
+import pytest
+from httpx._content import IteratorByteStream
+from pytest_mock import MockerFixture
+from unearth import Link
+from pdm.core import Core
+from pdm.environments import BaseEnvironment, PythonEnvironment
+from pdm.exceptions import CandidateInfoNotFound
+from pdm.installers.installers import install_wheel
+from pdm.models.backends import DEFAULT_BACKEND
+from pdm.models.candidates import Candidate
+from pdm.models.repositories import BaseRepository, CandidateMetadata
+from pdm.models.requirements import (
+    Requirement,
+    filter_requirements_with_extras,
+    parse_requirement,
+)
+from pdm.models.session import PDMPyPIClient
+from pdm.project.config import Config
+from pdm.project.core import Project
+from pdm.utils import find_python_in_path, normalize_name, parse_version, path_to_url
+if TYPE_CHECKING:
+    from typing import Protocol
+    from _pytest.fixtures import SubRequest
+    from pdm._types import FileHash
+# Note:
+#   When going through pytest assertions rewrite, the future annotations is ignored.
+#   As a consequence, type definition must comply with Python 3.7 syntax
+IndexMap = Dict[str, Path]
+"""Path some root-relative http paths to some local paths"""
+IndexOverrides = Dict[str, bytes]
+"""PyPI indexes overrides fixture format"""
+IndexesDefinition = Dict[str, Union[Tuple[IndexMap, IndexOverrides, bool], IndexMap]]
+"""Mock PyPI indexes format"""
+_build_session = BaseEnvironment._build_session
+@pytest.fixture
+def build_test_session(pypi_indexes: IndexesDefinition) -> Callable[..., PDMPyPIClient]:
+    def get_pypi_session(*args: Any, **kwargs: Any) -> PDMPyPIClient:
+        mounts: dict[str, httpx.BaseTransport] = {}
+        for root, specs in pypi_indexes.items():
+            index, overrides, strip = specs if isinstance(specs, tuple) else (specs, None, False)
+            mounts[root] = LocalIndexTransport(index, overrides=overrides, strip_suffix=strip)
+        kwargs["mounts"] = mounts
+        return _build_session(*args, **kwargs)
+    return get_pypi_session
+if TYPE_CHECKING:
+VENV_BACKENDS = ["virtualenv", "venv"]
+
+
+[src/pdm/models/session.py]
+from __future__ import annotations
+import os
+import sys
+from functools import lru_cache
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+import hishel
+import httpx
+import msgpack
+from hishel._serializers import Metadata
+from httpcore import Request, Response
+from unearth.fetchers import PyPIClient
+from pdm.__version__ import __version__
+from pdm.termui import logger
+if TYPE_CHECKING:
+    from ssl import SSLContext
+    from pdm._types import RepositoryConfig
+_ssl_context = _create_truststore_ssl_context()
+CACHES_TTL = 7 * 24 * 60 * 60  # 7 days
+MAX_RETRIES = 4
+class PDMPyPIClient(PyPIClient):
+    def __init__(self, *, sources: list[RepositoryConfig], cache_dir: Path | None = None, **kwargs: Any) -> None:
+        from httpx._utils import URLPattern
+        from unearth.fetchers.sync import LocalFSTransport
+        if cache_dir is None:
+            def cache_transport(transport: httpx.BaseTransport) -> httpx.BaseTransport:
+                return transport
+        else:
+            storage = hishel.FileStorage(serializer=MsgPackSerializer(), base_path=cache_dir, ttl=CACHES_TTL)
+            controller = hishel.Controller()
+            def cache_transport(transport: httpx.BaseTransport) -> httpx.BaseTransport:
+                return hishel.CacheTransport(transport, storage, controller)
+        mounts: dict[str, httpx.BaseTransport] = {"file://": LocalFSTransport()}
+        self._trusted_host_ports: set[tuple[str, int | None]] = set()
+        self._proxy_map = {
+            URLPattern(key): proxy for key, proxy in sorted(self._get_proxy_map(None, allow_env_proxies=True).items())
+        }
+        for s in sources:
+            assert s.url is not None
+            url = httpx.URL(s.url)
+            if s.verify_ssl is False:
+                self._trusted_host_ports.add((url.host, url.port))
+            if s.name == "pypi":
+                kwargs["transport"] = self._transport_for(s)
+                continue
+            mounts[f"{url.scheme}://{url.netloc.decode('ascii')}/"] = cache_transport(self._transport_for(s))
+        mounts.update(kwargs.pop("mounts", None) or {})
+        kwargs.update(follow_redirects=True)
+        httpx.Client.__init__(self, mounts=mounts, **kwargs)
+        self.headers["User-Agent"] = self._make_user_agent()
+        self.event_hooks["response"].append(self.on_response)
+        self._transport = cache_transport(self._transport)  # type: ignore[has-type]
+
+
+[src/pdm/environments/base.py]
+from __future__ import annotations
+import abc
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import weakref
+from contextlib import contextmanager
+from functools import cached_property
+from pathlib import Path
+from typing import TYPE_CHECKING, Generator
+from pdm._types import NotSet, NotSetType
+from pdm.exceptions import BuildError, PdmUsageError
+from pdm.models.in_process import get_env_spec
+from pdm.models.markers import EnvSpec
+from pdm.models.python import PythonInfo
+from pdm.models.working_set import WorkingSet
+from pdm.utils import deprecation_warning, is_pip_compatible_with_python
+if TYPE_CHECKING:
+    import unearth
+    from httpx import BaseTransport
+    from pdm._types import RepositoryConfig
+    from pdm.models.session import PDMPyPIClient
+    from pdm.project import Project
+class BaseEnvironment(abc.ABC):
+    """Environment dependent stuff related to the selected Python interpreter."""
+    project: Project
+    is_local = False
+    def _build_session(
+        self, sources: list[RepositoryConfig] | None = None, mounts: dict[str, BaseTransport | None] | None = None
+    ) -> PDMPyPIClient:
+        from pdm.models.session import PDMPyPIClient
+        if sources is None:
+            sources = self.project.sources
+        session = PDMPyPIClient(
+            sources=sources,
+            cache_dir=self.project.cache("http") if self.project.core.state.enable_cache else None,
+            timeout=self.project.config["request_timeout"],
+            auth=self.auth,
+            mounts=mounts,
+        )
+        self.project.core.exit_stack.callback(session.close)
+        return session
+
+
+
+Patch 1:
+diff --git a/src/pdm/models/session.py b/src/pdm/models/session.py
+index b9a6c551..0e9ef95c 100644
+--- a/src/pdm/models/session.py
++++ b/src/pdm/models/session.py
+@@ -151,9 +151,11 @@ class PDMPyPIClient(PyPIClient):
+ 
+         mounts: dict[str, httpx.BaseTransport] = {"file://": LocalFSTransport()}
+         self._trusted_host_ports: set[tuple[str, int | None]] = set()
+-        self._proxy_map = {
+-            URLPattern(key): proxy for key, proxy in sorted(self._get_proxy_map(None, allow_env_proxies=True).items())
+-        }
++        self._proxy_map = dict(
++            sorted(
++                (URLPattern(key), proxy) for key, proxy in self._get_proxy_map(None, allow_env_proxies=True).items()
++            )
++        )
+         for s in sources:
+             assert s.url is not None
+             url = httpx.URL(s.url)
+
+
+Patch 2:
+diff --git a/src/pdm/models/session.py b/src/pdm/models/session.py
+index b9a6c5516f..3cdd60cb0d 100644
+--- a/src/pdm/models/session.py
++++ b/src/pdm/models/session.py
+@@ -152,8 +152,9 @@ def cache_transport(transport: httpx.BaseTransport) -> httpx.BaseTransport:
+         mounts: dict[str, httpx.BaseTransport] = {"file://": LocalFSTransport()}
+         self._trusted_host_ports: set[tuple[str, int | None]] = set()
+         self._proxy_map = {
+-            URLPattern(key): proxy for key, proxy in sorted(self._get_proxy_map(None, allow_env_proxies=True).items())
++            URLPattern(key): proxy for key, proxy in self._get_proxy_map(None, allow_env_proxies=True).items()
+         }
++        self._proxy_map = dict(sorted(self._proxy_map.items()))
+         for s in sources:
+             assert s.url is not None
+             url = httpx.URL(s.url)
+
+
+The example test files for reference:
+[tests/cli/test_publish.py]
+import os
+from argparse import Namespace
+import pytest
+from pdm._types import RepositoryConfig
+from pdm.cli.commands.publish import Command as PublishCommand
+from pdm.cli.commands.publish.package import PackageFile
+from pdm.cli.commands.publish.repository import Repository
+from tests import FIXTURES
+pytestmark = pytest.mark.usefixtures("mock_run_gpg")
+def test_repository_get_release_urls(project):
+    package_files = [
+        PackageFile.from_filename(str(FIXTURES / "artifacts" / fn), None)
+        for fn in [
+            "demo-0.0.1-py2.py3-none-any.whl",
+            "demo-0.0.1.tar.gz",
+            "demo-0.0.1.zip",
+        ]
+    ]
+    config = RepositoryConfig(
+        config_prefix="repository", name="test", url="https://upload.pypi.org/legacy/", username="abc", password="123"
+    )
+    repository = Repository(project, config) # calling Repository::__init__
+    assert repository.get_release_urls(package_files) == {"https://pypi.org/project/demo/0.0.1/"}
+    repository.url = "https://example.pypi.org/legacy/"
+    assert not repository.get_release_urls(package_files)
+def test_repository_get_credentials_from_keyring(project, keyring, mocker):
+    keyring.save_auth_info("https://test.org/upload", "foo", "barbaz")
+    config = RepositoryConfig(config_prefix="repository", name="test", url="https://test.org/upload")
+    basic_auth = mocker.patch("httpx.BasicAuth.__init__", return_value=None)
+    Repository(project, config) # calling Repository::__init__
+    basic_auth.assert_called_with(username="foo", password="barbaz")
+
+
+The call trace calling Repository::__init__ in the example test file after applying patch 1: 
+File tests/cli/test_publish.py, line 76, in test_repository_get_release_urls
+repository = Repository(project, config)
+File src/pdm/cli/commands/publish/repository.py, line 41, in Repository::__init__
+self.session = project.environment._build_session([config])
+File src/pdm/pytest.py, line 359, in get_pypi_session
+return _build_session(*args, **kwargs)
+File src/pdm/environments/base.py, line 90, in BaseEnvironment::_build_session
+session = PDMPyPIClient(
+File src/pdm/models/session.py, line 137, in PDMPyPIClient::__init__
+
+
+The call trace calling Repository::__init__ in the example test file after applying patch 2: 
+File tests/cli/test_publish.py, line 76, in test_repository_get_release_urls
+repository = Repository(project, config)
+File src/pdm/cli/commands/publish/repository.py, line 41, in Repository::__init__
+self.session = project.environment._build_session([config])
+File src/pdm/pytest.py, line 359, in get_pypi_session
+return _build_session(*args, **kwargs)
+File src/pdm/environments/base.py, line 90, in BaseEnvironment::_build_session
+session = PDMPyPIClient(
+File src/pdm/models/session.py, line 137, in PDMPyPIClient::__init__
+

@@ -1,0 +1,208 @@
+Based on the provided code and patch details, carefully analyze the two patches step-by-step to determine if there is any semantic difference between them. Use Chain of Thought (CoT) reasoning to walk through your thought process, analyzing the relationship between the specified function to be tested and the patch modified functions. Investigate how the changes made to the modified functions affect the behavior of the specified function to be tested.
+Once the relationship and impact are clear, create a new test file that targets the specified function and semantically differentiates between the patches (passes with one patch but fails with the other). The test should use only assertions (without printing output) and explain why the behavior of the specified function changes under each patch.
+You are encouraged to generate as many test functions as you can in the test file to elicit a distinction.
+Note that you should never ask for additional information.
+Some example test files and corresponding call traces are provided for you to understand the system. 
+Here is the information you need to complete this task:
+
+Functions you should test with:
+
+bookmarks/models.py - bookmark_deleted
+
+Relevant files:
+[bookmarks/models.py]
+import binascii
+import hashlib
+import logging
+import os
+from typing import List
+from django import forms
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import User
+from django.core.validators import MinValueValidator
+from django.db import models
+from django.db.models.signals import post_save, post_delete
+from django.dispatch import receiver
+from django.http import QueryDict
+from bookmarks.utils import unique
+from bookmarks.validators import BookmarkURLValidator
+logger = logging.getLogger(__name__)
+
+
+
+Patch 1:
+diff --git a/bookmarks/models.py b/bookmarks/models.py
+index 38d8c306..0dd7e6ec 100644
+--- a/bookmarks/models.py
++++ b/bookmarks/models.py
+@@ -93,6 +93,19 @@ def __str__(self):
+         return self.resolved_title + " (" + self.url[:30] + "...)"
+ 
+ 
++@receiver(post_delete, sender=Bookmark)
++def bookmark_deleted(sender, instance, **kwargs):
++    if instance.preview_image_file:
++        filepath = os.path.join(settings.LD_PREVIEW_FOLDER, instance.preview_image_file)
++        if os.path.isfile(filepath):
++            try:
++                os.remove(filepath)
++            except Exception as error:
++                logger.error(
++                    f"Failed to delete preview image: {filepath}", exc_info=error
++                )
++
++
+ class BookmarkAsset(models.Model):
+     TYPE_SNAPSHOT = "snapshot"
+     TYPE_UPLOAD = "upload"
+
+
+Patch 2:
+diff --git a/bookmarks/models.py b/bookmarks/models.py
+index 38d8c30..c6e478e 100644
+--- a/bookmarks/models.py
++++ b/bookmarks/models.py
+@@ -93,6 +93,25 @@ class Bookmark(models.Model):
+         return self.resolved_title + " (" + self.url[:30] + "...)"
+ 
+ 
++@receiver(post_delete, sender=Bookmark)
++def bookmark_deleted(sender, instance, using, **kwargs):
++    if instance.preview_image_file:
++        # Preview files are shared by bookmarks with the same URL.
++        if Bookmark.objects.using(using).filter(
++            preview_image_file=instance.preview_image_file
++        ).exists():
++            return
++
++        filepath = os.path.join(settings.LD_PREVIEW_FOLDER, instance.preview_image_file)
++        if os.path.isfile(filepath):
++            try:
++                os.remove(filepath)
++            except Exception as error:
++                logger.error(
++                    f"Failed to delete preview image file: {filepath}", exc_info=error
++                )
++
++
+ class BookmarkAsset(models.Model):
+     TYPE_SNAPSHOT = "snapshot"
+     TYPE_UPLOAD = "upload"
+
+
+The example test files for reference:
+[bookmarks/tests/test_importer.py]
+from typing import List
+from unittest.mock import patch
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from bookmarks.models import Bookmark, Tag, parse_tag_string
+from bookmarks.services import tasks
+from bookmarks.services.importer import import_netscape_html, ImportOptions
+from bookmarks.tests.helpers import (
+    BookmarkFactoryMixin,
+    ImportTestMixin,
+    BookmarkHtmlTag,
+    disable_logging,
+)
+from bookmarks.utils import parse_timestamp
+class ImporterTestCase(TestCase, BookmarkFactoryMixin, ImportTestMixin):
+    def test_private_flag(self):
+        # does not map private flag if not enabled in options
+        test_html = self.render_html(
+            tags_html="""
+        <DT><A HREF="https://example.com/1" ADD_DATE="1">Example title 1</A>
+        <DD>Example description 1</DD>
+        <DT><A HREF="https://example.com/2" ADD_DATE="1" PRIVATE="1">Example title 2</A>
+        <DD>Example description 2</DD>
+        <DT><A HREF="https://example.com/3" ADD_DATE="1" PRIVATE="0">Example title 3</A>
+        <DD>Example description 3</DD>
+        """
+        )
+        import_netscape_html(test_html, self.get_or_create_test_user(), ImportOptions())
+        self.assertEqual(Bookmark.objects.count(), 3)
+        self.assertEqual(Bookmark.objects.all()[0].shared, False)
+        self.assertEqual(Bookmark.objects.all()[1].shared, False)
+        self.assertEqual(Bookmark.objects.all()[2].shared, False)
+        # does map private flag if enabled in options
+        Bookmark.objects.all().delete() # calling bookmark_deleted
+        import_netscape_html(
+            test_html,
+            self.get_or_create_test_user(),
+            ImportOptions(map_private_flag=True),
+        )
+        bookmark1 = Bookmark.objects.get(url="https://example.com/1")
+        bookmark2 = Bookmark.objects.get(url="https://example.com/2")
+        bookmark3 = Bookmark.objects.get(url="https://example.com/3")
+        self.assertEqual(bookmark1.shared, False)
+        self.assertEqual(bookmark2.shared, False)
+        self.assertEqual(bookmark3.shared, True)
+
+
+[bookmarks/tests/test_bookmark_assets.py]
+import os
+from django.conf import settings
+from django.test import TestCase
+from bookmarks.tests.helpers import (
+    BookmarkFactoryMixin,
+)
+from bookmarks.services import bookmarks
+class BookmarkAssetsTestCase(TestCase, BookmarkFactoryMixin):
+    def test_delete_bookmark_deletes_asset_file(self):
+        bookmark = self.setup_bookmark()
+        asset = self.setup_asset_with_file(bookmark)
+        self.assertTrue(
+            os.path.exists(os.path.join(settings.LD_ASSET_FOLDER, asset.file))
+        )
+        bookmark.delete() # calling bookmark_deleted
+        self.assertFalse(
+            os.path.exists(os.path.join(settings.LD_ASSET_FOLDER, asset.file))
+        )
+
+
+[bookmarks/tests/test_settings_import_view.py]
+from django.test import TestCase
+from django.urls import reverse
+from bookmarks.models import Bookmark
+from bookmarks.tests.helpers import BookmarkFactoryMixin, disable_logging
+class SettingsImportViewTestCase(TestCase, BookmarkFactoryMixin):
+    def test_should_respect_map_private_flag_option(self):
+        with open(
+            "bookmarks/tests/resources/simple_valid_import_file.html"
+        ) as import_file:
+            self.client.post(
+                reverse("bookmarks:settings.import"),
+                {"import_file": import_file},
+                follow=True,
+            )
+            self.assertEqual(Bookmark.objects.count(), 3)
+            self.assertEqual(Bookmark.objects.all()[0].shared, False)
+            self.assertEqual(Bookmark.objects.all()[1].shared, False)
+            self.assertEqual(Bookmark.objects.all()[2].shared, False)
+        Bookmark.objects.all().delete() # calling bookmark_deleted
+        with open(
+            "bookmarks/tests/resources/simple_valid_import_file.html"
+        ) as import_file:
+            self.client.post(
+                reverse("bookmarks:settings.import"),
+                {"import_file": import_file, "map_private_flag": "on"},
+                follow=True,
+            )
+            self.assertEqual(Bookmark.objects.count(), 3)
+            self.assertEqual(Bookmark.objects.all()[0].shared, True)
+            self.assertEqual(Bookmark.objects.all()[1].shared, True)
+            self.assertEqual(Bookmark.objects.all()[2].shared, True)
+
+
+The call trace calling bookmark_deleted in the example test file after applying patch 1: 
+File bookmarks/tests/test_settings_import_view.py, line 121, in SettingsImportViewTestCase::test_should_respect_map_private_flag_option
+Bookmark.objects.all().delete()
+File bookmarks/models.py, line 96, in bookmark_deleted
+
+
+The call trace calling bookmark_deleted in the example test file after applying patch 2: 
+File bookmarks/tests/test_settings_import_view.py, line 121, in SettingsImportViewTestCase::test_should_respect_map_private_flag_option
+Bookmark.objects.all().delete()
+File bookmarks/models.py, line 96, in bookmark_deleted
+

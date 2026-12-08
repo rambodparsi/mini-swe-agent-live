@@ -1,0 +1,564 @@
+Based on the provided code and patch details, carefully analyze the two patches step-by-step to determine if there is any semantic difference between them. Use Chain of Thought (CoT) reasoning to walk through your thought process, analyzing the relationship between the specified function to be tested and the patch modified functions. Investigate how the changes made to the modified functions affect the behavior of the specified function to be tested.
+Once the relationship and impact are clear, create a new test file that targets the specified function and semantically differentiates between the patches (passes with one patch but fails with the other). The test should use only assertions (without printing output) and explain why the behavior of the specified function changes under each patch.
+You are encouraged to generate as many test functions as you can in the test file to elicit a distinction.
+Note that you should never ask for additional information.
+Some example test files and corresponding call traces are provided for you to understand the system. 
+Here is the information you need to complete this task:
+
+Functions you should test with:
+
+csvkit/cli.py - CSVKitUtility::__init__
+
+Relevant files:
+[csvkit/cli.py]
+#!/usr/bin/env python
+import argparse
+import ast
+import bz2
+import csv
+import datetime
+import decimal
+import gzip
+import itertools
+import lzma
+import os
+import re
+import sys
+import warnings
+from glob import glob
+from os.path import splitext
+import agate
+from agate.data_types.base import DEFAULT_NULL_VALUES
+from csvkit.exceptions import ColumnIdentifierError, RequiredHeaderError
+try:
+    import zstandard
+except ImportError:
+    zstandard = None
+QUOTING_CHOICES = sorted(getattr(csv, name) for name in dir(csv) if name.startswith('QUOTE_'))
+class CSVKitUtility:
+    description = ''
+    epilog = ''
+    override_flags = ''
+    def __init__(self, args=None, output_file=None, error_file=None):
+        """
+        Perform argument processing and other setup for a CSVKitUtility.
+        """
+        if args is None:
+            args = sys.argv[1:]
+        if os.name == 'nt':
+            args = _expand_args(args)
+        self._init_common_parser()
+        self.add_arguments()
+        self.args = self.argparser.parse_args(args)
+        # Output file is only set during testing.
+        if output_file is None:
+            self.output_file = sys.stdout
+        else:
+            self.output_file = output_file
+        # Error file is only set during testing.
+        if error_file is None:
+            self.error_file = sys.stderr
+        else:
+            self.error_file = error_file
+        self.reader_kwargs = self._extract_csv_reader_kwargs()
+        self.writer_kwargs = self._extract_csv_writer_kwargs()
+        self._install_exception_handler()
+        # Ensure SIGPIPE doesn't throw an exception
+        # Prevents [Errno 32] Broken pipe errors, e.g. when piping to 'head'
+        # To test from the shell:
+        #  python -c "for i in range(5000): print('a,b,c')" | csvlook | head
+        # Without this fix you will see at the end:
+        #  [Errno 32] Broken pipe
+        # With this fix, there should be no error
+        # For details on Python and SIGPIPE, see https://bugs.python.org/issue1652
+        try:
+            import signal
+            signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        except (ImportError, AttributeError):
+            # Do nothing on platforms that don't have signals or don't have SIGPIPE
+            pass
+    def run(self):
+        """
+        A wrapper around the main loop of the utility which handles opening and
+        closing files.
+        """
+        if 'f' not in self.override_flags:
+            self.input_file = self._open_input_file(self.args.input_path)
+        try:
+            with warnings.catch_warnings():
+                if getattr(self.args, 'no_header_row', None):
+                    warnings.filterwarnings(action='ignore', message='Column names not specified', module='agate')
+                self.main()
+        finally:
+            if 'f' not in self.override_flags:
+                self.input_file.close()
+    def _init_common_parser(self):
+        """
+        Prepare a base argparse argument parser so that flags are consistent across different shell command tools.
+        If you want to constrain which common args are present, you can pass a string for 'omitflags'. Any argument
+        whose single-letter form is contained in 'omitflags' will be left out of the configured parser. Use 'f' for
+        file.
+        """
+        self.argparser = argparse.ArgumentParser(description=self.description, epilog=self.epilog)
+        # Input
+        if 'f' not in self.override_flags:
+            self.argparser.add_argument(
+                metavar='FILE', nargs='?', dest='input_path',
+                help='The CSV file to operate on. If omitted, will accept input as piped data via STDIN.')
+        if 'd' not in self.override_flags:
+            self.argparser.add_argument(
+                '-d', '--delimiter', dest='delimiter',
+                help='Delimiting character of the input CSV file.')
+        if 't' not in self.override_flags:
+            self.argparser.add_argument(
+                '-t', '--tabs', dest='tabs', action='store_true',
+                help='Specify that the input CSV file is delimited with tabs. Overrides "-d".')
+        if 'q' not in self.override_flags:
+            self.argparser.add_argument(
+                '-q', '--quotechar', dest='quotechar',
+                help='Character used to quote strings in the input CSV file.')
+        if 'u' not in self.override_flags:
+            self.argparser.add_argument(
+                '-u', '--quoting', dest='quoting', type=int, choices=QUOTING_CHOICES,
+                help='Quoting style used in the input CSV file: 0 quote minimal, 1 quote all, '
+                     '2 quote non-numeric, 3 quote none.')
+        if 'b' not in self.override_flags:
+            self.argparser.add_argument(
+                '-b', '--no-doublequote', dest='doublequote', action='store_false',
+                help='Whether or not double quotes are doubled in the input CSV file.')
+        if 'p' not in self.override_flags:
+            self.argparser.add_argument(
+                '-p', '--escapechar', dest='escapechar',
+                help='Character used to escape the delimiter if --quoting 3 ("quote none") is specified and to escape '
+                     'the QUOTECHAR if --no-doublequote is specified.')
+        if 'z' not in self.override_flags:
+            self.argparser.add_argument(
+                '-z', '--maxfieldsize', dest='field_size_limit', type=int,
+                help='Maximum length of a single field in the input CSV file.')
+        if 'e' not in self.override_flags:
+            self.argparser.add_argument(
+                '-e', '--encoding', dest='encoding', default=os.getenv('PYTHONIOENCODING', 'utf-8-sig'),
+                help='Specify the encoding of the input CSV file.')
+        if 'L' not in self.override_flags:
+            self.argparser.add_argument(
+                '-L', '--locale', dest='locale', default='en_US',
+                help='Specify the locale (en_US) of any formatted numbers.')
+        if 'S' not in self.override_flags:
+            self.argparser.add_argument(
+                '-S', '--skipinitialspace', dest='skipinitialspace', action='store_true',
+                help='Ignore whitespace immediately following the delimiter.')
+        if 'I' not in self.override_flags:
+            self.argparser.add_argument(
+                '--blanks', dest='blanks', action='store_true',
+                help='Do not convert "", "na", "n/a", "none", "null", "." to NULL.')
+            self.argparser.add_argument(
+                '--null-value', dest='null_values', nargs='+', default=[],
+                help='Convert this value to NULL. --null-value can be specified multiple times.')
+            self.argparser.add_argument(
+                '--date-format', dest='date_format',
+                help='Specify a strptime date format string like "%%m/%%d/%%Y".')
+            self.argparser.add_argument(
+                '--datetime-format', dest='datetime_format',
+                help='Specify a strptime datetime format string like "%%m/%%d/%%Y %%I:%%M %%p".')
+            self.argparser.add_argument(
+                '--no-leading-zeroes', dest='no_leading_zeroes', action='store_true',
+                help='Do not convert a numeric value with leading zeroes to a number.')
+        if 'H' not in self.override_flags:
+            self.argparser.add_argument(
+                '-H', '--no-header-row', dest='no_header_row', action='store_true',
+                help='Specify that the input CSV file has no header row. Will create default headers (a,b,c,...).')
+        if 'K' not in self.override_flags:
+            self.argparser.add_argument(
+                '-K', '--skip-lines', dest='skip_lines', type=int, default=0,
+                help='Specify the number of initial lines to skip before the header row (e.g. comments, copyright '
+                     'notices, empty rows).')
+        if 'v' not in self.override_flags:
+            self.argparser.add_argument(
+                '-v', '--verbose', dest='verbose', action='store_true',
+                help='Print detailed tracebacks when errors occur.')
+        # Output
+        if 'l' not in self.override_flags:
+            self.argparser.add_argument(
+                '-l', '--linenumbers', dest='line_numbers', action='store_true',
+                help='Insert a column of line numbers at the front of the output. Useful when piping to grep or as a '
+                     'simple primary key.')
+        # Input/Output
+        if 'zero' not in self.override_flags:
+            self.argparser.add_argument(
+                '--zero', dest='zero_based', action='store_true',
+                help='When interpreting or displaying column numbers, use zero-based numbering instead of the default '
+                     '1-based numbering.')
+        self.argparser.add_argument(
+            '-V', '--version', action='version', version='%(prog)s 2.0.1',
+            help='Display version information and exit.')
+# Adapted from https://github.com/pallets/click/blame/main/src/click/utils.py
+
+
+[csvkit/utilities/in2csv.py]
+#!/usr/bin/env python
+import functools
+import sys
+from io import BytesIO
+from os.path import splitext
+import agate
+import agatedbf  # noqa: F401
+import agateexcel  # noqa: F401
+import openpyxl
+import xlrd
+from csvkit import convert
+from csvkit.cli import CSVKitUtility
+from csvkit.convert.fixed import fixed2csv
+from csvkit.convert.geojs import geojson2csv
+SUPPORTED_FORMATS = ['csv', 'dbf', 'fixed', 'geojson', 'json', 'ndjson', 'xls', 'xlsx']
+class In2CSV(CSVKitUtility):
+    description = 'Convert common, but less awesome, tabular data formats to CSV.'
+    epilog = 'Some command-line flags only pertain to specific input formats.'
+    # The utility handles the input file.
+    override_flags = ['f']
+    def add_arguments(self):
+        self.argparser.add_argument(
+            metavar='FILE', nargs='?', dest='input_path',
+            help='The CSV file to operate on. If omitted, will accept input as piped data via STDIN.')
+        self.argparser.add_argument(
+            '-f', '--format', dest='filetype', choices=SUPPORTED_FORMATS,
+            help='The format of the input file. If not specified will be inferred from the file type.')
+        self.argparser.add_argument(
+            '-s', '--schema', dest='schema',
+            help='Specify a CSV-formatted schema file for converting fixed-width files. See web documentation.')
+        self.argparser.add_argument(
+            '-k', '--key', dest='key',
+            help='Specify a top-level key to look within for a list of objects to be converted when processing JSON.')
+        self.argparser.add_argument(
+            '-n', '--names', dest='names_only', action='store_true',
+            help='Display sheet names from the input Excel file.')
+        self.argparser.add_argument(
+            '--sheet', dest='sheet',
+            help='The name of the Excel sheet to operate on.')
+        self.argparser.add_argument(
+            '--write-sheets', dest='write_sheets',
+            help='The names of the Excel sheets to write to files, or "-" to write all sheets.')
+        self.argparser.add_argument(
+            '--use-sheet-names', dest='use_sheet_names', action='store_true',
+            help='Use the sheet names as file names when --write-sheets is set.')
+        self.argparser.add_argument(
+            '--reset-dimensions', dest='reset_dimensions', action='store_true', default=None,
+            help='Ignore the sheet dimensions provided by the XLSX file.')
+        self.argparser.add_argument(
+            '--encoding-xls', dest='encoding_xls',
+            help='Specify the encoding of the input XLS file.')
+        self.argparser.add_argument(
+            '-y', '--snifflimit', dest='sniff_limit', type=int, default=1024,
+            help='Limit CSV dialect sniffing to the specified number of bytes. '
+                 'Specify "0" to disable sniffing entirely, or "-1" to sniff the entire file.')
+        self.argparser.add_argument(
+            '-I', '--no-inference', dest='no_inference', action='store_true',
+            help='Disable type inference (and --locale, --date-format, --datetime-format, --no-leading-zeroes) '
+                 'when parsing CSV input.')
+    # This is called only from open_excel_input_file(), but is a separate method to use caching.
+    def main(self):
+        path = self.args.input_path
+        # Determine the file type.
+        if self.args.filetype:
+            filetype = self.args.filetype
+        elif self.args.schema:
+            filetype = 'fixed'
+        elif self.args.key:
+            filetype = 'json'
+        else:
+            if not path or path == '-':
+                self.argparser.error('You must specify a format when providing input as piped data via STDIN.')
+            filetype = convert.guess_format(path)
+            if not filetype:
+                self.argparser.error('Unable to automatically determine the format of the input file. Try specifying '
+                                     'a format with --format.')
+        if self.args.names_only:
+            if filetype in ('xls', 'xlsx'):
+                sheets = self.sheet_names(path, filetype)
+                for sheet in sheets:
+                    self.output_file.write(f'{sheet}\n')
+            else:
+                self.argparser.error('You cannot use the -n or --names options with non-Excel files.')
+            return
+        # Set the input file.
+        if filetype in ('xls', 'xlsx'):
+            self.input_file = self.open_excel_input_file(path)
+        else:
+            self.input_file = self._open_input_file(path)
+        # Set the reader's arguments.
+        kwargs = {}
+        sniff_limit = self.args.sniff_limit if self.args.sniff_limit != -1 else None
+        if self.args.schema:
+            schema = self._open_input_file(self.args.schema)
+        elif filetype == 'fixed':
+            raise ValueError('schema must not be null when format is "fixed"')
+        if filetype == 'csv':
+            kwargs.update(self.reader_kwargs)
+            kwargs['sniff_limit'] = sniff_limit
+        if filetype in ('xls', 'xlsx'):
+            kwargs['header'] = not self.args.no_header_row
+        if filetype not in ('dbf', 'geojson', 'json', 'ndjson'):  # csv, fixed, xls, xlsx
+            kwargs['skip_lines'] = self.args.skip_lines
+        if filetype != 'dbf':
+            kwargs['column_types'] = self.get_column_types()
+        # Convert the file.
+        if (
+            filetype == 'csv'
+            and self.args.no_inference
+            and not self.args.no_header_row
+            and not self.args.skip_lines
+            and sniff_limit == 0
+        ):
+            reader = agate.csv.reader(self.input_file, **self.reader_kwargs)
+            writer = agate.csv.writer(self.output_file, **self.writer_kwargs)
+            writer.writerows(reader)
+        elif filetype == 'fixed':
+            self.output_file.write(fixed2csv(self.input_file, schema, output=self.output_file, **kwargs))
+        elif filetype == 'geojson':
+            self.output_file.write(geojson2csv(self.input_file, **kwargs))
+        elif filetype in ('csv', 'dbf', 'json', 'ndjson', 'xls', 'xlsx'):
+            if filetype == 'csv':
+                table = agate.Table.from_csv(self.input_file, **kwargs)
+            elif filetype == 'json':
+                table = agate.Table.from_json(self.input_file, key=self.args.key, **kwargs)
+            elif filetype == 'ndjson':
+                table = agate.Table.from_json(self.input_file, key=self.args.key, newline=True, **kwargs)
+            elif filetype == 'xls':
+                table = agate.Table.from_xls(self.input_file, sheet=self.args.sheet,
+                                             encoding_override=self.args.encoding_xls, **kwargs)
+            elif filetype == 'xlsx':
+                table = agate.Table.from_xlsx(
+                    self.input_file, sheet=self.args.sheet, reset_dimensions=self.args.reset_dimensions, **kwargs
+                )
+            elif filetype == 'dbf':
+                if not hasattr(self.input_file, 'name'):
+                    raise ValueError('DBF files can not be converted from stdin. You must pass a filename.')
+                table = agate.Table.from_dbf(self.input_file.name, **kwargs)
+            table.to_csv(self.output_file, **self.writer_kwargs)
+        if self.args.write_sheets:
+            # Close and re-open the file, as the file object has been mutated or closed.
+            self.input_file.close()
+            self.input_file = self.open_excel_input_file(path)
+            if self.args.write_sheets == '-':
+                sheets = self.sheet_names(path, filetype)
+            else:
+                sheets = [int(sheet) if sheet.isdigit() else sheet for sheet in self.args.write_sheets.split(',')]
+            if filetype == 'xls':
+                tables = agate.Table.from_xls(self.input_file, sheet=sheets,
+                                              encoding_override=self.args.encoding_xls, **kwargs)
+            elif filetype == 'xlsx':
+                tables = agate.Table.from_xlsx(
+                    self.input_file, sheet=sheets, reset_dimensions=self.args.reset_dimensions, **kwargs
+                )
+            if not path or path == '-':
+                base = 'stdin'
+            else:
+                base = splitext(self.input_file.name)[0]
+            for i, (sheet_name, table) in enumerate(tables.items()):
+                if self.args.use_sheet_names:
+                    filename = '%s_%s.csv' % (base, sheet_name)
+                else:
+                    filename = '%s_%d.csv' % (base, i)
+                with open(filename, 'w') as f:
+                    table.to_csv(f, **self.writer_kwargs)
+        self.input_file.close()
+        if self.args.schema:
+            schema.close()
+if __name__ == '__main__':
+    launch_new_instance()
+
+
+
+Patch 1:
+diff --git a/csvkit/utilities/in2csv.py b/csvkit/utilities/in2csv.py
+index c728fb6..0c3e001 100644
+--- a/csvkit/utilities/in2csv.py
++++ b/csvkit/utilities/in2csv.py
+@@ -26,6 +26,9 @@ class In2CSV(CSVKitUtility):
+     override_flags = ['f']
+ 
+     def add_arguments(self):
++        self.argparser.add_argument(
++            '--add-bom', action='store_true',
++            help='Add a UTF-8 byte order mark (BOM) to the output for Excel compatibility.')
+         self.argparser.add_argument(
+             metavar='FILE', nargs='?', dest='input_path',
+             help='The CSV file to operate on. If omitted, will accept input as piped data via STDIN.')
+@@ -139,6 +142,9 @@ class In2CSV(CSVKitUtility):
+         if filetype != 'dbf':
+             kwargs['column_types'] = self.get_column_types()
+ 
++        if self.args.add_bom:
++            self.output_file.write('\ufeff')
++
+         # Convert the file.
+         if (
+             filetype == 'csv'
+@@ -202,7 +208,7 @@ class In2CSV(CSVKitUtility):
+                     filename = '%s_%s.csv' % (base, sheet_name)
+                 else:
+                     filename = '%s_%d.csv' % (base, i)
+-                with open(filename, 'w') as f:
++                with open(filename, 'w', encoding='utf-8-sig' if self.args.add_bom else None) as f:
+                     table.to_csv(f, **self.writer_kwargs)
+ 
+         self.input_file.close()
+
+
+Patch 2:
+diff --git a/csvkit/cli.py b/csvkit/cli.py
+index 48a17d0..101407c 100644
+--- a/csvkit/cli.py
++++ b/csvkit/cli.py
+@@ -12,6 +12,7 @@ import os
+ import re
+ import sys
+ import warnings
++from codecs import BOM_UTF8
+ from glob import glob
+ from os.path import splitext
+ 
+@@ -134,6 +135,9 @@ class CSVKitUtility:
+         if 'f' not in self.override_flags:
+             self.input_file = self._open_input_file(self.args.input_path)
+ 
++        if getattr(self.args, 'add_bom', False):
++            self.output_file.buffer.write(BOM_UTF8)
++
+         try:
+             with warnings.catch_warnings():
+                 if getattr(self.args, 'no_header_row', None):
+@@ -244,6 +248,10 @@ class CSVKitUtility:
+                 '-l', '--linenumbers', dest='line_numbers', action='store_true',
+                 help='Insert a column of line numbers at the front of the output. Useful when piping to grep or as a '
+                      'simple primary key.')
++        if 'add-bom' not in self.override_flags:
++            self.argparser.add_argument(
++                '--add-bom', dest='add_bom', action='store_true',
++                help='Add the UTF-8 byte-order mark (BOM) to the output, for Excel compatibility')
+ 
+         # Input/Output
+         if 'zero' not in self.override_flags:
+diff --git a/csvkit/utilities/sql2csv.py b/csvkit/utilities/sql2csv.py
+index e40a5d1..1918aa9 100644
+--- a/csvkit/utilities/sql2csv.py
++++ b/csvkit/utilities/sql2csv.py
+@@ -8,7 +8,7 @@ from csvkit.cli import CSVKitUtility, parse_list
+ class SQL2CSV(CSVKitUtility):
+     description = 'Execute a SQL query on a database and output the result to a CSV file.'
+     # Overrides all flags except --linenumbers, --verbose, --version.
+-    override_flags = ['f', 'b', 'd', 'e', 'H', 'I', 'K', 'L', 'p', 'q', 'S', 't', 'u', 'z', 'zero']
++    override_flags = ['f', 'b', 'd', 'e', 'H', 'I', 'K', 'L', 'p', 'q', 'S', 't', 'u', 'z', 'zero', 'add-bom']
+ 
+     def add_arguments(self):
+         self.argparser.add_argument(
+
+
+The example test files for reference:
+[tests/test_utilities/test_sql2csv.py]
+import io
+import os
+import sys
+from unittest.mock import patch
+try:
+    import psycopg2  # noqa: F401
+    postgresql_scheme = 'postgresql'
+except ImportError:
+    # http://docs.sqlalchemy.org/en/latest/dialects/postgresql.html#module-sqlalchemy.dialects.postgresql.psycopg2cffi
+    postgresql_scheme = 'postgresql+psycopg2cffi'
+from csvkit.utilities.csvsql import CSVSQL
+from csvkit.utilities.sql2csv import SQL2CSV, launch_new_instance
+from tests.utils import CSVKitTestCase, EmptyFileTests, stdin_as_string
+class TestSQL2CSV(CSVKitTestCase, EmptyFileTests):
+    Utility = SQL2CSV
+    def test_unicode(self):
+        expected = self.csvsql('examples/test_utf8.csv')
+        csv = self.get_output(['--db', 'sqlite:///' + self.db_file, '--query', 'select * from foo'])
+        self.assertEqual(csv.strip(), expected)
+    def test_no_header_row(self):
+        self.csvsql('examples/dummy.csv')
+        csv = self.get_output(['--db', 'sqlite:///' + self.db_file, '--no-header-row', '--query', 'select * from foo'])
+        self.assertTrue('a,b,c' not in csv)
+        self.assertTrue('1,2,3' in csv)
+    def test_linenumbers(self):
+        self.csvsql('examples/dummy.csv')
+        csv = self.get_output(['--db', 'sqlite:///' + self.db_file, '--linenumbers', '--query', 'select * from foo'])
+        self.assertTrue('line_number,a,b,c' in csv)
+        self.assertTrue('1,1,2,3' in csv)
+    def test_wildcard_on_sqlite(self):
+        self.csvsql('examples/iris.csv')
+        csv = self.get_output(['--db', 'sqlite:///' + self.db_file, '--query',
+                              "select * from foo where species LIKE '%'"])
+        self.assertTrue('sepal_length,sepal_width,petal_length,petal_width,species' in csv)
+        self.assertTrue('5.1,3.5,1.4,0.2,Iris-setosa' in csv)
+    # def test_wildcard_on_postgresql(self):
+    #     db = postgresql_scheme + ':///dummy_test'
+    #     self.csvsql('examples/iris.csv', db)
+    #     csv = self.get_output(['--db', db, '--query', "select * from foo where species LIKE '%'"])
+    #     self.assertTrue('sepal_length,sepal_width,petal_length,petal_width,species' in csv)
+    #     self.assertTrue('5.1,3.5,1.4,0.2,Iris-setosa' in csv)
+
+[tests/test_utilities/test_csvsql.py]
+import io
+import os
+import sys
+import unittest
+from textwrap import dedent
+from unittest.mock import patch
+from sqlalchemy.exc import IntegrityError, OperationalError
+from csvkit.utilities.csvsql import CSVSQL, launch_new_instance
+from csvkit.utilities.sql2csv import SQL2CSV
+from tests.utils import CSVKitTestCase, EmptyFileTests, stdin_as_string
+class TestCSVSQL(CSVKitTestCase, EmptyFileTests):
+    Utility = CSVSQL
+    def test_before_after_insert(self):
+        self.get_output(['--db', 'sqlite:///' + self.db_file, '--insert', 'examples/dummy.csv', '--before-insert',
+                         'SELECT 1; CREATE TABLE foobar (date DATE)', '--after-insert',
+                         'INSERT INTO dummy VALUES (0, 5, 6)'])
+        output_file = io.StringIO()
+        utility = SQL2CSV(['--db', 'sqlite:///' + self.db_file, '--query', 'SELECT * FROM foobar'], output_file) # calling CSVKitUtility::__init__
+        utility.run()
+        output = output_file.getvalue()
+        output_file.close()
+        self.assertEqual(output, 'date\n')
+        output_file = io.StringIO()
+        utility = SQL2CSV(['--db', 'sqlite:///' + self.db_file, '--query', 'SELECT * FROM dummy'], output_file) # calling CSVKitUtility::__init__
+        utility.run()
+        output = output_file.getvalue()
+        output_file.close()
+        self.assertEqual(output, 'a,b,c\n1,2.0,3.0\n0,5.0,6.0\n')
+
+
+[tests/test_utilities/test_csvjson.py]
+import io
+import json
+import sys
+from unittest.mock import patch
+from csvkit.utilities.csvjson import CSVJSON, launch_new_instance
+from tests.utils import CSVKitTestCase, EmptyFileTests
+class TestCSVJSON(CSVKitTestCase, EmptyFileTests):
+    Utility = CSVJSON
+    def test_duplicate_keys(self):
+        output_file = io.StringIO()
+        utility = CSVJSON(['-k', 'a', 'examples/dummy3.csv'], output_file) # calling CSVKitUtility::__init__
+        self.assertRaisesRegex(ValueError,
+                               'Value True is not unique in the key column.',
+                               utility.run)
+        output_file.close()
+
+
+
+The call trace calling CSVKitUtility::__init__ in the example test file after applying patch 1: 
+File tests/utils.py, line 54, in CSVKitTestCase::get_output
+utility = self.Utility(args, output_file)
+File csvkit/cli.py, line 86, in CSVKitUtility::__init__
+self.add_arguments()
+File csvkit/utilities/in2csv.py, line 28, in In2CSV::add_arguments
+
+
+The call trace calling CSVKitUtility::__init__ in the example test file after applying patch 2: 
+File tests/utils.py, line 109, in EmptyFileTests::test_empty
+utility = self.Utility(getattr(self, 'default_args', []))
+File csvkit/cli.py, line 86, in CSVKitUtility::__init__
+self._init_common_parser()
+File csvkit/cli.py, line 159, in CSVKitUtility::_init_common_parser
+

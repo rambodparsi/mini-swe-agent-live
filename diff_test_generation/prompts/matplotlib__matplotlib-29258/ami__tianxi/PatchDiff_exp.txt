@@ -1,0 +1,418 @@
+Based on the provided code and patch details, carefully analyze the two patches step-by-step to determine if there is any semantic difference between them. Use Chain of Thought (CoT) reasoning to walk through your thought process, analyzing the relationship between the specified function to be tested and the patch modified functions. Investigate how the changes made to the modified functions affect the behavior of the specified function to be tested.
+Once the relationship and impact are clear, create a new test file that targets the specified function and semantically differentiates between the patches (passes with one patch but fails with the other). The test should use only assertions (without printing output) and explain why the behavior of the specified function changes under each patch.
+You are encouraged to generate as many test functions as you can in the test file to elicit a distinction.
+Note that you should never ask for additional information.
+Some example test files and corresponding call traces are provided for you to understand the system. 
+Here is the information you need to complete this task:
+
+Functions you should test with:
+
+lib/matplotlib/table.py - table
+
+Relevant files:
+[lib/matplotlib/table.py]
+# Original code by:
+#    John Gill <jng@europe.renre.com>
+#    Copyright 2004 John Gill and John Hunter
+#
+# Subsequent changes:
+#    The Matplotlib development team
+#    Copyright The Matplotlib development team
+"""
+Tables drawing.
+.. note::
+    The table implementation in Matplotlib is lightly maintained. For a more
+    featureful table implementation, you may wish to try `blume
+    <https://github.com/swfiua/blume>`_.
+Use the factory function `~matplotlib.table.table` to create a ready-made
+table from texts. If you need more control, use the `.Table` class and its
+methods.
+The table consists of a grid of cells, which are indexed by (row, column).
+The cell (0, 0) is positioned at the top left.
+Thanks to John Gill for providing the class and table.
+"""
+import numpy as np
+from . import _api, _docstring
+from .artist import Artist, allow_rasterization
+from .patches import Rectangle
+from .text import Text
+from .transforms import Bbox
+from .path import Path
+from .cbook import _is_pandas_dataframe
+CustomCell = Cell  # Backcompat. alias.
+@_docstring.interpd
+def table(ax,
+          cellText=None, cellColours=None,
+          cellLoc='right', colWidths=None,
+          rowLabels=None, rowColours=None, rowLoc='left',
+          colLabels=None, colColours=None, colLoc='center',
+          loc='bottom', bbox=None, edges='closed',
+          **kwargs):
+    """
+    Add a table to an `~.axes.Axes`.
+    At least one of *cellText* or *cellColours* must be specified. These
+    parameters must be 2D lists, in which the outer lists define the rows and
+    the inner list define the column values per row. Each row must have the
+    same number of elements.
+    The table can optionally have row and column headers, which are configured
+    using *rowLabels*, *rowColours*, *rowLoc* and *colLabels*, *colColours*,
+    *colLoc* respectively.
+    For finer grained control over tables, use the `.Table` class and add it to
+    the Axes with `.Axes.add_table`.
+    Parameters
+    ----------
+    cellText : 2D list of str or pandas.DataFrame, optional
+        The texts to place into the table cells.
+        *Note*: Line breaks in the strings are currently not accounted for and
+        will result in the text exceeding the cell boundaries.
+    cellColours : 2D list of :mpltype:`color`, optional
+        The background colors of the cells.
+    cellLoc : {'right', 'center', 'left'}
+        The alignment of the text within the cells.
+    colWidths : list of float, optional
+        The column widths in units of the axes. If not given, all columns will
+        have a width of *1 / ncols*.
+    rowLabels : list of str, optional
+        The text of the row header cells.
+    rowColours : list of :mpltype:`color`, optional
+        The colors of the row header cells.
+    rowLoc : {'left', 'center', 'right'}
+        The text alignment of the row header cells.
+    colLabels : list of str, optional
+        The text of the column header cells.
+    colColours : list of :mpltype:`color`, optional
+        The colors of the column header cells.
+    colLoc : {'center', 'left', 'right'}
+        The text alignment of the column header cells.
+    loc : str, default: 'bottom'
+        The position of the cell with respect to *ax*. This must be one of
+        the `~.Table.codes`.
+    bbox : `.Bbox` or [xmin, ymin, width, height], optional
+        A bounding box to draw the table into. If this is not *None*, this
+        overrides *loc*.
+    edges : {'closed', 'open', 'horizontal', 'vertical'} or substring of 'BRTL'
+        The cell edges to be drawn with a line. See also
+        `~.Cell.visible_edges`.
+    Returns
+    -------
+    `~matplotlib.table.Table`
+        The created table.
+    Other Parameters
+    ----------------
+    **kwargs
+        `.Table` properties.
+    %(Table:kwdoc)s
+    """
+    if cellColours is None and cellText is None:
+        raise ValueError('At least one argument from "cellColours" or '
+                         '"cellText" must be provided to create a table.')
+    # Check we have some cellText
+    if cellText is None:
+        # assume just colours are needed
+        rows = len(cellColours)
+        cols = len(cellColours[0])
+        cellText = [[''] * cols] * rows
+    # Check if we have a Pandas DataFrame
+    if _is_pandas_dataframe(cellText):
+        # if rowLabels/colLabels are empty, use DataFrame entries.
+        # Otherwise, throw an error.
+        if rowLabels is None:
+            rowLabels = cellText.index
+        else:
+            raise ValueError("rowLabels cannot be used alongside Pandas DataFrame")
+        if colLabels is None:
+            colLabels = cellText.columns
+        else:
+            raise ValueError("colLabels cannot be used alongside Pandas DataFrame")
+        # Update cellText with only values
+        cellText = cellText.values
+    rows = len(cellText)
+    cols = len(cellText[0])
+    for row in cellText:
+        if len(row) != cols:
+            raise ValueError(f"Each row in 'cellText' must have {cols} "
+                             "columns")
+    if cellColours is not None:
+        if len(cellColours) != rows:
+            raise ValueError(f"'cellColours' must have {rows} rows")
+        for row in cellColours:
+            if len(row) != cols:
+                raise ValueError("Each row in 'cellColours' must have "
+                                 f"{cols} columns")
+    else:
+        cellColours = ['w' * cols] * rows
+    # Set colwidths if not given
+    if colWidths is None:
+        colWidths = [1.0 / cols] * cols
+    # Fill in missing information for column
+    # and row labels
+    rowLabelWidth = 0
+    if rowLabels is None:
+        if rowColours is not None:
+            rowLabels = [''] * rows
+            rowLabelWidth = colWidths[0]
+    elif rowColours is None:
+        rowColours = 'w' * rows
+    if rowLabels is not None:
+        if len(rowLabels) != rows:
+            raise ValueError(f"'rowLabels' must be of length {rows}")
+    # If we have column labels, need to shift
+    # the text and colour arrays down 1 row
+    offset = 1
+    if colLabels is None:
+        if colColours is not None:
+            colLabels = [''] * cols
+        else:
+            offset = 0
+    elif colColours is None:
+        colColours = 'w' * cols
+    # Set up cell colours if not given
+    if cellColours is None:
+        cellColours = ['w' * cols] * rows
+    # Now create the table
+    table = Table(ax, loc, bbox, **kwargs)
+    table.edges = edges
+    height = table._approx_text_height()
+    # Add the cells
+    for row in range(rows):
+        for col in range(cols):
+            table.add_cell(row + offset, col,
+                           width=colWidths[col], height=height,
+                           text=cellText[row][col],
+                           facecolor=cellColours[row][col],
+                           loc=cellLoc)
+    # Do column labels
+    if colLabels is not None:
+        for col in range(cols):
+            table.add_cell(0, col,
+                           width=colWidths[col], height=height,
+                           text=colLabels[col], facecolor=colColours[col],
+                           loc=colLoc)
+    # Do row labels
+    if rowLabels is not None:
+        for row in range(rows):
+            table.add_cell(row + offset, -1,
+                           width=rowLabelWidth or 1e-15, height=height,
+                           text=rowLabels[row], facecolor=rowColours[row],
+                           loc=rowLoc)
+        if rowLabelWidth == 0:
+            table.auto_set_column_width(-1)
+    ax.add_table(table)
+    return table
+
+
+
+Patch 1:
+diff --git a/lib/matplotlib/table.py b/lib/matplotlib/table.py
+index 21518c4c67..bb34b01a65 100644
+--- a/lib/matplotlib/table.py
++++ b/lib/matplotlib/table.py
+@@ -808,6 +808,7 @@ def table(ax,
+         cellColours = ['w' * cols] * rows
+ 
+     # Now create the table
++    fontsize = kwargs.pop('fontsize', None)
+     table = Table(ax, loc, bbox, **kwargs)
+     table.edges = edges
+     height = table._approx_text_height()
+@@ -838,5 +839,8 @@ def table(ax,
+         if rowLabelWidth == 0:
+             table.auto_set_column_width(-1)
+ 
++    if fontsize is not None:
++        table.set_fontsize(fontsize)
++
+     ax.add_table(table)
+     return table
+
+
+Patch 2:
+diff --git a/lib/matplotlib/table.py b/lib/matplotlib/table.py
+index 21518c4c67..370ce9fe92 100644
+--- a/lib/matplotlib/table.py
++++ b/lib/matplotlib/table.py
+@@ -838,5 +838,9 @@ def table(ax,
+         if rowLabelWidth == 0:
+             table.auto_set_column_width(-1)
+ 
++    # set_fontsize is only effective after cells are added
++    if "fontsize" in kwargs:
++        table.set_fontsize(kwargs["fontsize"])
++
+     ax.add_table(table)
+     return table
+
+
+The example test files for reference:
+[lib/matplotlib/tests/test_table.py]
+import datetime
+from unittest.mock import Mock
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.path import Path
+from matplotlib.table import CustomCell, Table
+from matplotlib.testing.decorators import image_comparison, check_figures_equal
+from matplotlib.transforms import Bbox
+import matplotlib.units as munits
+@image_comparison(['table_labels.png'])
+def test_label_colours():
+    dim = 3
+    c = np.linspace(0, 1, dim)
+    colours = plt.cm.RdYlGn(c)
+    cellText = [['1'] * dim] * dim
+    fig = plt.figure()
+    ax1 = fig.add_subplot(4, 1, 1)
+    ax1.axis('off')
+    ax1.table(cellText=cellText, # calling table
+              rowColours=colours,
+              loc='best')
+    ax2 = fig.add_subplot(4, 1, 2)
+    ax2.axis('off')
+    ax2.table(cellText=cellText, # calling table
+              rowColours=colours,
+              rowLabels=['Header'] * dim,
+              loc='best')
+    ax3 = fig.add_subplot(4, 1, 3)
+    ax3.axis('off')
+    ax3.table(cellText=cellText, # calling table
+              colColours=colours,
+              loc='best')
+    ax4 = fig.add_subplot(4, 1, 4)
+    ax4.axis('off')
+    ax4.table(cellText=cellText, # calling table
+              colColours=colours,
+              colLabels=['Header'] * dim,
+              loc='best')
+@image_comparison(['table_cell_manipulation.png'], remove_text=True)
+def test_diff_cell_table():
+    cells = ('horizontal', 'vertical', 'open', 'closed', 'T', 'R', 'B', 'L')
+    cellText = [['1'] * len(cells)] * 2
+    colWidths = [0.1] * len(cells)
+    _, axs = plt.subplots(nrows=len(cells), figsize=(4, len(cells)+1))
+    for ax, cell in zip(axs, cells):
+        ax.table( # calling table
+                colWidths=colWidths,
+                cellText=cellText,
+                loc='center',
+                edges=cell,
+                )
+        ax.axis('off')
+    plt.tight_layout()
+@image_comparison(['table_auto_column.png'])
+def test_auto_column():
+    fig, (ax1, ax2, ax3, ax4) = plt.subplots(4, 1)
+    # iterable list input
+    ax1.axis('off')
+    tb1 = ax1.table( # calling table
+        cellText=[['Fit Text', 2],
+                  ['very long long text, Longer text than default', 1]],
+        rowLabels=["A", "B"],
+        colLabels=["Col1", "Col2"],
+        loc="center")
+    tb1.auto_set_font_size(False)
+    tb1.set_fontsize(12)
+    tb1.auto_set_column_width([-1, 0, 1])
+    # iterable tuple input
+    ax2.axis('off')
+    tb2 = ax2.table( # calling table
+        cellText=[['Fit Text', 2],
+                  ['very long long text, Longer text than default', 1]],
+        rowLabels=["A", "B"],
+        colLabels=["Col1", "Col2"],
+        loc="center")
+    tb2.auto_set_font_size(False)
+    tb2.set_fontsize(12)
+    tb2.auto_set_column_width((-1, 0, 1))
+    # 3 single inputs
+    ax3.axis('off')
+    tb3 = ax3.table( # calling table
+        cellText=[['Fit Text', 2],
+                  ['very long long text, Longer text than default', 1]],
+        rowLabels=["A", "B"],
+        colLabels=["Col1", "Col2"],
+        loc="center")
+    tb3.auto_set_font_size(False)
+    tb3.set_fontsize(12)
+    tb3.auto_set_column_width(-1)
+    tb3.auto_set_column_width(0)
+    tb3.auto_set_column_width(1)
+    # 4 this used to test non-integer iterable input, which did nothing, but only
+    # remains to avoid re-generating the test image.
+    ax4.axis('off')
+    tb4 = ax4.table( # calling table
+        cellText=[['Fit Text', 2],
+                  ['very long long text, Longer text than default', 1]],
+        rowLabels=["A", "B"],
+        colLabels=["Col1", "Col2"],
+        loc="center")
+    tb4.auto_set_font_size(False)
+    tb4.set_fontsize(12)
+@check_figures_equal(extensions=["png"])
+def test_table_bbox(fig_test, fig_ref):
+    data = [[2, 3],
+            [4, 5]]
+    col_labels = ('Foo', 'Bar')
+    row_labels = ('Ada', 'Bob')
+    cell_text = [[f"{x}" for x in row] for row in data]
+    ax_list = fig_test.subplots()
+    ax_list.table(cellText=cell_text, # calling table
+                  rowLabels=row_labels,
+                  colLabels=col_labels,
+                  loc='center',
+                  bbox=[0.1, 0.2, 0.8, 0.6]
+                  )
+    ax_bbox = fig_ref.subplots()
+    ax_bbox.table(cellText=cell_text, # calling table
+                  rowLabels=row_labels,
+                  colLabels=col_labels,
+                  loc='center',
+                  bbox=Bbox.from_extents(0.1, 0.2, 0.9, 0.8)
+                  )
+@check_figures_equal(extensions=['png'])
+def test_table_unit(fig_test, fig_ref):
+    # test that table doesn't participate in unit machinery, instead uses repr/str
+    class FakeUnit:
+        def __init__(self, thing):
+            pass
+        def __repr__(self):
+            return "Hello"
+    fake_convertor = munits.ConversionInterface()
+    # v, u, a = value, unit, axis
+    fake_convertor.convert = Mock(side_effect=lambda v, u, a: 0)
+    # not used, here for completeness
+    fake_convertor.default_units = Mock(side_effect=lambda v, a: None)
+    fake_convertor.axisinfo = Mock(side_effect=lambda u, a: munits.AxisInfo())
+    munits.registry[FakeUnit] = fake_convertor
+    data = [[FakeUnit("yellow"), FakeUnit(42)],
+            [FakeUnit(datetime.datetime(1968, 8, 1)), FakeUnit(True)]]
+    fig_test.subplots().table(data) # calling table
+    fig_ref.subplots().table([["Hello", "Hello"], ["Hello", "Hello"]]) # calling table
+    fig_test.canvas.draw()
+    fake_convertor.convert.assert_not_called()
+    munits.registry.pop(FakeUnit)
+    assert not munits.registry.get_converter(FakeUnit)
+def test_table_dataframe(pd):
+    # Test if Pandas Data Frame can be passed in cellText
+    data = {
+        'Letter': ['A', 'B', 'C'],
+        'Number': [100, 200, 300]
+    }
+    df = pd.DataFrame(data)
+    fig, ax = plt.subplots()
+    table = ax.table(df, loc='center') # calling table
+    for r, (index, row) in enumerate(df.iterrows()):
+        for c, col in enumerate(df.columns if r == 0 else row.values):
+            assert table[r if r == 0 else r+1, c].get_text().get_text() == str(col)
+
+
+The call trace calling table in the example test file after applying patch 1: 
+File lib/matplotlib/tests/test_table.py, line 268, in test_table_dataframe
+table = ax.table(df, loc='center')
+File lib/matplotlib/table.py, line 650, in table
+
+
+The call trace calling table in the example test file after applying patch 2: 
+File lib/matplotlib/tests/test_table.py, line 268, in test_table_dataframe
+table = ax.table(df, loc='center')
+File lib/matplotlib/table.py, line 650, in table
+
