@@ -324,7 +324,7 @@ Variants per task: gold, mini-SWE-agent, ami-agent and TianxiCode; every pair of
    container runs the task's test command (`test_cmds[0]`, base-commit tests only). Each function the variant modifies
    gets a one-line trace decorator (`@dt_trace.trace(...)`, PatchDiff's log_call_trace), so every test that reaches
    it leaves its call stack; a pytest plugin records each test's outcome and the files imported. Per run:
-   `outcomes.json`, `traces.json.gz`, `modules.txt`, `functions.json`, `run.log` (last 300 lines), `meta.json`;
+   `outcomes.json`, `traces.json.gz`, `modules.txt`, `functions.json`, `run_output.txt` (last 300 lines), `meta.json`;
    all runs in `runs.csv`. `--only TASK`, `--workers N`, `--timeout S`, `--force`, `--docker-arg ...`.
 3. `python -m minilab.scripts.difftest_prompts` (no Docker): PatchDiff's prompt for each testable pair in both
    experiments. PatchDiff_exp = `get_user` with the top-1 public API from the traces (shortest trace), the slimmed

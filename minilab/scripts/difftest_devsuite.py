@@ -83,7 +83,7 @@ def run_version(
         "".join(sorted(f"{m[len(REPO) + 1 :]}\n" for m in modules if m.startswith(REPO + "/")))
     )
     (out / "functions.json").write_text(json.dumps({p: [f[0] for f in fs] for p, fs in funcs.items()}, indent=2))
-    (out / "run.log").write_text("\n".join(result["output"].splitlines()[-300:]) + "\n")
+    (out / "run_output.txt").write_text("\n".join(result["output"].splitlines()[-300:]) + "\n")
     meta = dict(task=task, version=version, image=row.docker_image, command=cmd, applied=applied and applied_here,
                 patched_identical=identical, returncode=result["returncode"], timed_out=result["returncode"] == 124,
                 seconds=round(time.time() - start), tests=len(outcomes),
