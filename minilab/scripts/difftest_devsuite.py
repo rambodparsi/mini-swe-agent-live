@@ -15,6 +15,7 @@ import concurrent.futures
 import gzip
 import hashlib
 import json
+import re
 import subprocess
 import tempfile
 import time
@@ -39,6 +40,12 @@ RUN = "export DT_OUT=/difftest/out PYTEST_PLUGINS=dt_plugin PYTHONPATH=/difftest
 
 def sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_command(row: pd.Series) -> str:
+    """The task's first test command. `--pytest-args "-rA"` becomes `--pytest-args="-rA"`: argparse (yt-dlp's
+    devscripts/run_tests.py) rejects a separate value that starts with "-", so the command as given runs no test."""
+    return re.sub(r'--pytest-args "', '--pytest-args="', json.loads(row.test_cmds)[0])
 
 
 def run_version(
@@ -67,7 +74,7 @@ def run_version(
                 source, inserted[f"{REPO}/{path}"] = instrument(read(path), fs)
                 (Path(tmp) / "file.py").write_text(source)
                 docker("cp", f"{tmp}/file.py", f"{env.container_id}:{REPO}/{path}")
-            cmd = json.loads(row.test_cmds)[0]
+            cmd = test_command(row)
             result = env.execute({"command": RUN.format(timeout=timeout, cmd=cmd)}, timeout=timeout + 300)
             docker("cp", f"{env.container_id}:/difftest/out/.", tmp)
             raw = [json.loads(x) for f in Path(tmp).glob("traces.*.jsonl") for x in f.read_text().splitlines()]
