@@ -45,7 +45,11 @@ minilab/
 │   ├── patch_view.py         GitHub-style HTML pages comparing every run's patch with the reference fix
 │   ├── measures.py           outcome, compute and process measures of one trajectory
 │   └── report.py             per-task table, per-condition summary, paired comparisons vs the baseline
-├── difftest/                 differential test generation; static.py = Stage 1 file kinds, canonical form, entities, clone types
+├── difftest/                 differential test generation
+│   ├── static.py             Stage 1: file kinds, canonical form, entities, clone types
+│   ├── trace.py              Stage 2: PatchDiff's call-trace targets, slimmed files, example tests (port of its extractor)
+│   ├── patchdiff_prompts.py  PatchDiff's prompts, verbatim
+│   └── container/            dt_trace.py (trace decorator) and dt_plugin.py (pytest plugin), copied into the task container
 ├── tasks_agents/             three-level analysis of tasks, agents and tasks × agents → tasks_agents_analysis/
 │   ├── data.py               loads dataset, task tables, labels and agent_runs/ into a task table and a run table
 │   ├── plotting.py           shared figure style (matplotlib) and plot helpers
@@ -74,6 +78,8 @@ minilab/
 │   ├── tasks_agents_analysis.py  the three-level analysis → tasks_agents_analysis/ (see below)
 │   ├── sample_tasks.py       stratified task sample by issue features → diff_test_generation/sampling/
 │   ├── difftest_stage1.py    Stage 1 on the sample: static patch comparison, stopped/testable pairs → diff_test_generation/stage1/
+│   ├── difftest_devsuite.py  developer suite on base and each variant, with call traces (Docker) → diff_test_generation/dev_suite/
+│   ├── difftest_prompts.py   PatchDiff_exp and NoDevTest_exp prompts per testable pair → diff_test_generation/prompts/
 │   └── smoke.sh              dataset check → gold patches → agent → evaluation, on the first N instances
 └── tests/                    equivalence with plain mini, hooks, prompt sections, helper LLM, runner, check
 ```
@@ -307,6 +313,25 @@ or a table, edit the analysis function in `tasks.py`, `agents.py` or `tasks_agen
 with proportional (largest-remainder) allocation and constraints on repository, issue length, traceback and month.
 Output in `diff_test_generation/sampling/`: profiles of all tasks and of the pool, the strata, the sample and
 `3_sample/sample_instances.txt`.
+
+## Differential test generation
+
+Variants per task: gold, mini-SWE-agent, ami-agent and TianxiCode; every pair of them.
+
+1. `python -m minilab.scripts.difftest_stage1` (no Docker): static comparison; pairs identical up to formatting or
+   renaming are stopped (`stopped_review.csv`, for a manual check), the rest go to `testable_pairs.csv`.
+2. `python -m minilab.scripts.difftest_devsuite` (Docker, SWE-bench-Live images): for base and each variant, a fresh
+   container runs the task's test command (`test_cmds[0]`, base-commit tests only). Each function the variant modifies
+   gets a one-line trace decorator (`@dt_trace.trace(...)`, PatchDiff's log_call_trace), so every test that reaches
+   it leaves its call stack; a pytest plugin records each test's outcome and the files imported. Per run:
+   `outcomes.json`, `traces.json.gz`, `modules.txt`, `functions.json`, `run.log` (last 300 lines), `meta.json`;
+   all runs in `runs.csv`. `--only TASK`, `--workers N`, `--timeout S`, `--force`, `--docker-arg ...`.
+3. `python -m minilab.scripts.difftest_prompts` (no Docker): PatchDiff's prompt for each testable pair in both
+   experiments. PatchDiff_exp = `get_user` with the top-1 public API from the traces (shortest trace), the slimmed
+   relevant files, up to 3 example test files and both traces; `get_user_old` when no API is found
+   (`no_target`). NoDevTest_exp = `get_user_old(use_func=True)` with the modified functions at base. Patch 1 /
+   Patch 2 is drawn once per pair. `pairs.csv` also counts base tests whose outcome differs between the two patches
+   (`dev_diff`).
 
 ## Patch pages
 
