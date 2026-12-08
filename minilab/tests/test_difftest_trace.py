@@ -7,12 +7,14 @@ import textwrap
 
 import pytest
 
+from minilab.difftest.harness import pair_result, runner
 from minilab.difftest.patchdiff_prompts import get_user
 from minilab.difftest.trace import (
     HELPERS_DIR,
     changed_lines,
     clean_traces,
     full_name,
+    generated_test_dir,
     instrument,
     limit_test_files,
     modified_functions,
@@ -185,3 +187,35 @@ def test_limit_test_files_slice_patch_and_prompt():
     prompt = get_user("T", "P1", "P2", None, [("a.py", "f")], "t1", "t2")
     assert "Functions you should test with:\n\na.py - f\n" in prompt
     assert "after applying patch 1: \nt1\n" in prompt and "in the example test file" not in prompt
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("pytest -rA", "pytest"),
+        ("pdm run pytest -rA", "pdm run pytest"),
+        ('pytest --cov-report xml:coverage.xml --cov="haystack" -m "not integration" -rA', "pytest"),
+        ('python3 devscripts/run_tests.py --pytest-args="-rA"', "python3 -m pytest"),
+    ],
+)
+def test_runner(command, expected):
+    assert runner(command) == expected
+
+
+def test_pair_result_and_test_dir():
+    assert pair_result(None) == "error"
+    assert pair_result({"patch1": {"t.py": "error"}, "patch2": {"t.py": "error"}, "differing": []}) == "error"
+    assert (
+        pair_result({"patch1": {"t.py": "error"}, "patch2": {"t.py::a": "passed"}, "differing": ["t.py"]}) == "differs"
+    )
+    assert pair_result({"patch1": {"t.py::a": "passed"}, "patch2": {"t.py::a": "passed"}, "differing": []}) == "same"
+    stacks = [
+        [["tests/unit/test_a.py", 1, "f", None]],
+        [["tests/unit/test_b.py", 1, "f", None]],
+        [["tests/c.py", 1, "f", None]],
+    ]
+    assert generated_test_dir(stacks, ["tests/test_x.py::t"]) == "tests/unit"
+    assert (
+        generated_test_dir([], ["test/core/test_x.py::t", "test/core/test_y.py::t", "test/test_z.py::t"]) == "test/core"
+    )
+    assert generated_test_dir([], []) == "tests"

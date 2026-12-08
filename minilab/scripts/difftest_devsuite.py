@@ -24,6 +24,7 @@ from pathlib import Path
 import pandas as pd
 import typer
 
+from minilab.difftest.harness import PTH
 from minilab.difftest.static import split_diff
 from minilab.difftest.trace import HELPERS_DIR, clean_traces, instrument, modified_functions
 from minilab.scripts.difftest_stage1 import GOLD, apply, base_file, checkout
@@ -33,8 +34,6 @@ from minisweagent.environments.docker import DockerEnvironment
 app = typer.Typer(add_completion=False)
 REPO = "/testbed"
 APPLY = "git apply --whitespace=nowarn /tmp/variant.diff || patch --batch --fuzz=5 -p1 -i /tmp/variant.diff"
-PTH = r"""for d in $(find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type d \( -name site-packages -o -name dist-packages \) -print 2>/dev/null); do
-echo 'import sys; sys.path.append("/difftest"); import dt_trace' > "$d/difftest.pth"; done; mkdir -p /difftest/out"""
 RUN = "export DT_OUT=/difftest/out PYTEST_PLUGINS=dt_plugin PYTHONPATH=/difftest${{PYTHONPATH:+:$PYTHONPATH}}; timeout {timeout} {cmd}"
 
 
@@ -61,7 +60,7 @@ def run_version(
     start = time.time()
     try:
         docker("cp", f"{HELPERS_DIR}/.", f"{env.container_id}:/difftest")
-        env.execute({"command": PTH})
+        env.execute({"command": PTH + "; mkdir -p /difftest/out"})
         applied, identical, inserted = True, True, {}
         with tempfile.TemporaryDirectory() as tmp:
             if diff.strip():

@@ -49,7 +49,8 @@ minilab/
 │   ├── static.py             Stage 1: file kinds, canonical form, entities, clone types
 │   ├── trace.py              Stage 2: PatchDiff's call-trace targets, slimmed files, example tests (port of its extractor)
 │   ├── patchdiff_prompts.py  PatchDiff's prompts, verbatim
-│   └── container/            dt_trace.py (trace decorator) and dt_plugin.py (pytest plugin), copied into the task container
+│   ├── harness.py            Stage 2 container for a pair: /patch1, /patch2, /work and the difftest command
+│   └── container/            dt_trace.py (trace decorator), dt_plugin.py (pytest plugin), dt_difftest.py (difftest)
 ├── tasks_agents/             three-level analysis of tasks, agents and tasks × agents → tasks_agents_analysis/
 │   ├── data.py               loads dataset, task tables, labels and agent_runs/ into a task table and a run table
 │   ├── plotting.py           shared figure style (matplotlib) and plot helpers
@@ -80,6 +81,7 @@ minilab/
 │   ├── difftest_stage1.py    Stage 1 on the sample: static patch comparison, stopped/testable pairs → diff_test_generation/stage1/
 │   ├── difftest_devsuite.py  developer suite on base and each variant, with call traces (Docker) → diff_test_generation/dev_suite/
 │   ├── difftest_prompts.py   PatchDiff_exp and NoDevTest_exp prompts per testable pair → diff_test_generation/prompts/
+│   ├── difftest_agent.py     test-writing agent per pair and experiment, with a rerun → diff_test_generation/<experiment>/
 │   └── smoke.sh              dataset check → gold patches → agent → evaluation, on the first N instances
 └── tests/                    equivalence with plain mini, hooks, prompt sections, helper LLM, runner, check
 ```
@@ -331,7 +333,16 @@ Variants per task: gold, mini-SWE-agent, ami-agent and TianxiCode; every pair of
    relevant files, up to 3 example test files and both traces; `get_user_old` when no API is found
    (`no_target`). NoDevTest_exp = `get_user_old(use_func=True)` with the modified functions at base. Patch 1 /
    Patch 2 is drawn once per pair. `pairs.csv` also counts base tests whose outcome differs between the two patches
-   (`dev_diff`).
+   (`dev_diff`) and gives the folder where a generated test is placed (`test_dir`: the folder whose tests reach the
+   modified code most often).
+4. `python -m minilab.scripts.difftest_agent` (Docker and the LLM; settings in `minilab/configs/difftest.yaml`):
+   mini-SWE-agent (GPT-6.1-sol, $0.40 and 100 steps per run) with PatchDiff's system prompt and the pair's prompt,
+   followed by instructions on the environment. The container keeps /testbed at base and adds /patch1 and /patch2 (the
+   repository with each patch) and /work; `difftest [FILE]` places the file in `test_dir`, runs it in /testbed once
+   with each patch's files copied in, and prints each test's outcome under both patches. The agent finishes with
+   `/work/test_diff.py` or `NO_DIFFERENCE_FOUND: <reason>` (`agent_verdict`); a submitted file is run again with
+   `difftest` in a fresh container (`pair_result`: differs / same / error). `--pair TASK/A__B` (repeatable) for a dry
+   run, `--experiment`, `--workers`, `--force`.
 
 ## Patch pages
 

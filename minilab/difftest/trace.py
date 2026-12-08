@@ -15,7 +15,7 @@ import bisect
 import functools
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 
 from minilab.difftest.static import file_kind, split_diff
@@ -185,7 +185,7 @@ def slim_files(read, modified: dict[str, set[str]], interesting: set[tuple], api
     for f, n in interesting:
         by_file[f].add(n)
     out = {}
-    for path, names in by_file.items():
+    for path, names in sorted(by_file.items()):
         content = read(path) or ""
         classes = {c for n in names if ":" in n for c in n[: n.find(":")].split(".")}
         funcs, outer = outline(content)
@@ -219,7 +219,7 @@ def functions_in_base(read, modified: dict[str, set[str]]) -> dict[str, str]:
     """PatchDiff's target_functions_in_base: {file::function: its code at base}, for modified functions that exist
     at base."""
     out = {}
-    for path, names in modified.items():
+    for path, names in sorted(modified.items()):
         source = read(path) or ""
         lines = source.splitlines(keepends=True)
         for f in outline(source)[0]:
@@ -236,3 +236,11 @@ def slice_patch(patch: str, triggered: set[str]) -> str:
 
 def display(files: dict[str, str]) -> str:
     return "\n".join(f"[{name}]\n{contents}\n" for name, contents in files.items())
+
+
+def generated_test_dir(stacks: list[list], test_ids: list[str]) -> str:
+    """Folder for a generated test: the folder whose test files most often reach the modified code in the traces,
+    else the folder with the most developer tests, else tests."""
+    files = [s[0][0] for s in stacks] or [t.split("::")[0] for t in test_ids]
+    folders = Counter(str(PurePosixPath(f).parent) for f in files if f.endswith(".py"))
+    return folders.most_common(1)[0][0] if folders else "tests"

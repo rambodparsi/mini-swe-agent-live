@@ -32,6 +32,7 @@ from minilab.difftest.static import split_diff
 from minilab.difftest.trace import (
     display,
     functions_in_base,
+    generated_test_dir,
     is_test,
     limit_test_files,
     modified_functions,
@@ -91,7 +92,9 @@ def patchdiff_prompt(diffs: list[str], reads: list, read_base, runs: list[Path])
     api2relevant = merge(found[0][1], found[1][1])
     trace = [f[2] for f in found]
     patches = [slice_patch(d, triggered) for d in diffs]
-    meta = dict(traces_1=len(traces[0]), traces_2=len(traces[1]), apis=len(set(trace[0]) | set(trace[1])))
+    ids = json.loads((runs[0] / "outcomes.json").read_text())
+    meta = dict(traces_1=len(traces[0]), traces_2=len(traces[1]), apis=len(set(trace[0]) | set(trace[1])),
+                test_dir=generated_test_dir(traces[0] + traces[1], list(ids)))  # fmt: skip
     if not (apis := short_public_apis(trace[0], trace[1], 1)):
         target = slim_files(read_base, modified, {(f, n) for f, ns in modified.items() for n in ns}, ("", ""))
         return get_user_old(display(target), *patches), meta | dict(target="", no_target=True)
@@ -137,7 +140,7 @@ def main(
         nodev = get_user_old(display(functions_in_base(read_base, modified)), *diffs, use_func=True)
         (folder / "NoDevTest_exp.txt").write_text(nodev)
         meta = dict(task=p.task, pair=p.pair, patch_1=order[0], patch_2=order[1], target=None, no_target=None,
-                    apis=None, traces_1=None, traces_2=None, dev_diff=None, dev_tests=None,
+                    test_dir=None, apis=None, traces_1=None, traces_2=None, dev_diff=None, dev_tests=None,
                     chars_PatchDiff_exp=None, chars_NoDevTest_exp=len(nodev))  # fmt: skip
         runs = [dev_suite / p.task / v for v in order]
         if all((r / "meta.json").exists() for r in runs):
