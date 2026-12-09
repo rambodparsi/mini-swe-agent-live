@@ -10,6 +10,136 @@ Functions you should test with:
 src/pdm/cli/commands/publish/repository.py - Repository::__init__
 
 Relevant files:
+[src/pdm/cli/commands/publish/repository.py]
+from __future__ import annotations
+import os
+from typing import TYPE_CHECKING, Any, Iterable, cast
+from urllib.parse import urlparse, urlunparse
+import httpx
+from rich.progress import BarColumn, DownloadColumn, TimeRemainingColumn, TransferSpeedColumn
+from pdm import termui
+from pdm.cli.commands.publish.package import PackageFile
+from pdm.exceptions import PdmUsageError
+from pdm.project import Project
+from pdm.project.config import DEFAULT_REPOSITORIES
+if TYPE_CHECKING:
+    from typing import Callable, Self
+    from httpx import Response
+    from httpx._multipart import MultipartStream
+    from pdm._types import RepositoryConfig
+class Repository:
+    def __init__(self, project: Project, config: RepositoryConfig) -> None:
+        self.url = cast(str, config.url)
+        self.session = project.environment._build_session([config])
+        self._credentials_to_save: tuple[str, str, str] | None = None
+        self.ui = project.core.ui
+        username, password = self._ensure_credentials(config.username, config.password)
+        self.session.auth = (username, password)
+
+
+[src/pdm/environments/base.py]
+from __future__ import annotations
+import abc
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import weakref
+from contextlib import contextmanager
+from functools import cached_property
+from pathlib import Path
+from typing import TYPE_CHECKING, Generator
+from pdm._types import NotSet, NotSetType
+from pdm.exceptions import BuildError, PdmUsageError
+from pdm.models.in_process import get_env_spec
+from pdm.models.markers import EnvSpec
+from pdm.models.python import PythonInfo
+from pdm.models.working_set import WorkingSet
+from pdm.utils import deprecation_warning, is_pip_compatible_with_python
+if TYPE_CHECKING:
+    import unearth
+    from httpx import BaseTransport
+    from pdm._types import RepositoryConfig
+    from pdm.models.session import PDMPyPIClient
+    from pdm.project import Project
+class BaseEnvironment(abc.ABC):
+    """Environment dependent stuff related to the selected Python interpreter."""
+    project: Project
+    is_local = False
+    def _build_session(
+        self, sources: list[RepositoryConfig] | None = None, mounts: dict[str, BaseTransport | None] | None = None
+    ) -> PDMPyPIClient:
+        from pdm.models.session import PDMPyPIClient
+        if sources is None:
+            sources = self.project.sources
+        session = PDMPyPIClient(
+            sources=sources,
+            cache_dir=self.project.cache("http") if self.project.core.state.enable_cache else None,
+            timeout=self.project.config["request_timeout"],
+            auth=self.auth,
+            mounts=mounts,
+        )
+        self.project.core.exit_stack.callback(session.close)
+        return session
+
+
+[src/pdm/models/session.py]
+from __future__ import annotations
+import os
+import sys
+from functools import lru_cache
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+import hishel
+import httpx
+import msgpack
+from hishel._serializers import Metadata
+from httpcore import Request, Response
+from unearth.fetchers import PyPIClient
+from pdm.__version__ import __version__
+from pdm.termui import logger
+if TYPE_CHECKING:
+    from ssl import SSLContext
+    from pdm._types import RepositoryConfig
+_ssl_context = _create_truststore_ssl_context()
+CACHES_TTL = 7 * 24 * 60 * 60  # 7 days
+MAX_RETRIES = 4
+class PDMPyPIClient(PyPIClient):
+    def __init__(self, *, sources: list[RepositoryConfig], cache_dir: Path | None = None, **kwargs: Any) -> None:
+        from httpx._utils import URLPattern
+        from unearth.fetchers.sync import LocalFSTransport
+        if cache_dir is None:
+            def cache_transport(transport: httpx.BaseTransport) -> httpx.BaseTransport:
+                return transport
+        else:
+            storage = hishel.FileStorage(serializer=MsgPackSerializer(), base_path=cache_dir, ttl=CACHES_TTL)
+            controller = hishel.Controller()
+            def cache_transport(transport: httpx.BaseTransport) -> httpx.BaseTransport:
+                return hishel.CacheTransport(transport, storage, controller)
+        mounts: dict[str, httpx.BaseTransport] = {"file://": LocalFSTransport()}
+        self._trusted_host_ports: set[tuple[str, int | None]] = set()
+        self._proxy_map = {
+            URLPattern(key): proxy for key, proxy in sorted(self._get_proxy_map(None, allow_env_proxies=True).items())
+        }
+        for s in sources:
+            assert s.url is not None
+            url = httpx.URL(s.url)
+            if s.verify_ssl is False:
+                self._trusted_host_ports.add((url.host, url.port))
+            if s.name == "pypi":
+                kwargs["transport"] = self._transport_for(s)
+                continue
+            mounts[f"{url.scheme}://{url.netloc.decode('ascii')}/"] = cache_transport(self._transport_for(s))
+        mounts.update(kwargs.pop("mounts", None) or {})
+        kwargs.update(follow_redirects=True)
+        httpx.Client.__init__(self, mounts=mounts, **kwargs)
+        self.headers["User-Agent"] = self._make_user_agent()
+        self.event_hooks["response"].append(self.on_response)
+        self._transport = cache_transport(self._transport)  # type: ignore[has-type]
+
+
 [src/pdm/pytest.py]
 """
 Some reusable fixtures for `pytest`.
@@ -97,136 +227,6 @@ def build_test_session(pypi_indexes: IndexesDefinition) -> Callable[..., PDMPyPI
     return get_pypi_session
 if TYPE_CHECKING:
 VENV_BACKENDS = ["virtualenv", "venv"]
-
-
-[src/pdm/models/session.py]
-from __future__ import annotations
-import os
-import sys
-from functools import lru_cache
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
-import hishel
-import httpx
-import msgpack
-from hishel._serializers import Metadata
-from httpcore import Request, Response
-from unearth.fetchers import PyPIClient
-from pdm.__version__ import __version__
-from pdm.termui import logger
-if TYPE_CHECKING:
-    from ssl import SSLContext
-    from pdm._types import RepositoryConfig
-_ssl_context = _create_truststore_ssl_context()
-CACHES_TTL = 7 * 24 * 60 * 60  # 7 days
-MAX_RETRIES = 4
-class PDMPyPIClient(PyPIClient):
-    def __init__(self, *, sources: list[RepositoryConfig], cache_dir: Path | None = None, **kwargs: Any) -> None:
-        from httpx._utils import URLPattern
-        from unearth.fetchers.sync import LocalFSTransport
-        if cache_dir is None:
-            def cache_transport(transport: httpx.BaseTransport) -> httpx.BaseTransport:
-                return transport
-        else:
-            storage = hishel.FileStorage(serializer=MsgPackSerializer(), base_path=cache_dir, ttl=CACHES_TTL)
-            controller = hishel.Controller()
-            def cache_transport(transport: httpx.BaseTransport) -> httpx.BaseTransport:
-                return hishel.CacheTransport(transport, storage, controller)
-        mounts: dict[str, httpx.BaseTransport] = {"file://": LocalFSTransport()}
-        self._trusted_host_ports: set[tuple[str, int | None]] = set()
-        self._proxy_map = {
-            URLPattern(key): proxy for key, proxy in sorted(self._get_proxy_map(None, allow_env_proxies=True).items())
-        }
-        for s in sources:
-            assert s.url is not None
-            url = httpx.URL(s.url)
-            if s.verify_ssl is False:
-                self._trusted_host_ports.add((url.host, url.port))
-            if s.name == "pypi":
-                kwargs["transport"] = self._transport_for(s)
-                continue
-            mounts[f"{url.scheme}://{url.netloc.decode('ascii')}/"] = cache_transport(self._transport_for(s))
-        mounts.update(kwargs.pop("mounts", None) or {})
-        kwargs.update(follow_redirects=True)
-        httpx.Client.__init__(self, mounts=mounts, **kwargs)
-        self.headers["User-Agent"] = self._make_user_agent()
-        self.event_hooks["response"].append(self.on_response)
-        self._transport = cache_transport(self._transport)  # type: ignore[has-type]
-
-
-[src/pdm/cli/commands/publish/repository.py]
-from __future__ import annotations
-import os
-from typing import TYPE_CHECKING, Any, Iterable, cast
-from urllib.parse import urlparse, urlunparse
-import httpx
-from rich.progress import BarColumn, DownloadColumn, TimeRemainingColumn, TransferSpeedColumn
-from pdm import termui
-from pdm.cli.commands.publish.package import PackageFile
-from pdm.exceptions import PdmUsageError
-from pdm.project import Project
-from pdm.project.config import DEFAULT_REPOSITORIES
-if TYPE_CHECKING:
-    from typing import Callable, Self
-    from httpx import Response
-    from httpx._multipart import MultipartStream
-    from pdm._types import RepositoryConfig
-class Repository:
-    def __init__(self, project: Project, config: RepositoryConfig) -> None:
-        self.url = cast(str, config.url)
-        self.session = project.environment._build_session([config])
-        self._credentials_to_save: tuple[str, str, str] | None = None
-        self.ui = project.core.ui
-        username, password = self._ensure_credentials(config.username, config.password)
-        self.session.auth = (username, password)
-
-
-[src/pdm/environments/base.py]
-from __future__ import annotations
-import abc
-import os
-import re
-import shutil
-import subprocess
-import sys
-import tempfile
-import weakref
-from contextlib import contextmanager
-from functools import cached_property
-from pathlib import Path
-from typing import TYPE_CHECKING, Generator
-from pdm._types import NotSet, NotSetType
-from pdm.exceptions import BuildError, PdmUsageError
-from pdm.models.in_process import get_env_spec
-from pdm.models.markers import EnvSpec
-from pdm.models.python import PythonInfo
-from pdm.models.working_set import WorkingSet
-from pdm.utils import deprecation_warning, is_pip_compatible_with_python
-if TYPE_CHECKING:
-    import unearth
-    from httpx import BaseTransport
-    from pdm._types import RepositoryConfig
-    from pdm.models.session import PDMPyPIClient
-    from pdm.project import Project
-class BaseEnvironment(abc.ABC):
-    """Environment dependent stuff related to the selected Python interpreter."""
-    project: Project
-    is_local = False
-    def _build_session(
-        self, sources: list[RepositoryConfig] | None = None, mounts: dict[str, BaseTransport | None] | None = None
-    ) -> PDMPyPIClient:
-        from pdm.models.session import PDMPyPIClient
-        if sources is None:
-            sources = self.project.sources
-        session = PDMPyPIClient(
-            sources=sources,
-            cache_dir=self.project.cache("http") if self.project.core.state.enable_cache else None,
-            timeout=self.project.config["request_timeout"],
-            auth=self.auth,
-            mounts=mounts,
-        )
-        self.project.core.exit_stack.callback(session.close)
-        return session
 
 
 

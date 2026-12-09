@@ -9,38 +9,38 @@ experiment (`PatchDiff_exp.txt`, `NoDevTest_exp.txt`) and `meta.json`.
 - **Developer suite already tells the pair apart:** 4 pairs have at least one base test with a
   different outcome under the two patches.
 
-| task | patch 1 | patch 2 | target | no target | apis | traces 1 | traces 2 | dev diff | dev tests | chars PatchDiff exp | chars NoDevTest exp |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| conan-io__conan-17183 | gold | mini | conan/tools/google/bazel.py - Bazel::build | ✗ | 2 | 10 | 2 | 0 | 4765 | 12718 | 10251 |
-| conan-io__conan-17183 | gold | ami | conan/tools/google/bazel.py - Bazel::build | ✗ | 2 | 10 | 2 | 0 | 4765 | 14599 | 12132 |
-| conan-io__conan-17183 | mini | tianxi | conan/tools/google/bazel.py - Bazel::build | ✗ | 2 | 2 | 10 | 0 | 4765 | 12644 | 10177 |
-| conan-io__conan-17183 | tianxi | ami | conan/tools/google/bazel.py - Bazel::build | ✗ | 2 | 10 | 2 | 0 | 4765 | 14525 | 12058 |
-| matplotlib__matplotlib-29258 | gold | ami | lib/matplotlib/table.py - table | ✗ | 2 | 18 | 18 | 0 | 10111 | 16447 | 8536 |
-| matplotlib__matplotlib-29258 | ami | mini | lib/matplotlib/table.py - table | ✗ | 2 | 18 | 18 | 0 | 10111 | 16520 | 8609 |
-| matplotlib__matplotlib-29258 | ami | tianxi | lib/matplotlib/table.py - table | ✗ | 2 | 18 | 18 | 0 | 10111 | 16443 | 8532 |
-| pdm-project__pdm-3255 | mini | gold | src/pdm/cli/commands/publish/repository.py - Repository::__init__ | ✗ | 16 | 256 | 256 | 0 | 965 | 13848 | 4435 |
-| pdm-project__pdm-3255 | gold | ami | src/pdm/cli/commands/publish/repository.py - Repository::__init__ | ✗ | 16 | 256 | 256 | 0 | 965 | 13865 | 4452 |
-| pdm-project__pdm-3255 | gold | tianxi | src/pdm/cli/commands/publish/repository.py - Repository::__init__ | ✗ | 16 | 256 | 256 | 0 | 965 | 13865 | 4452 |
-| sissbruecker__linkding-989 | gold | mini | bookmarks/models.py - bookmark_deleted | ✗ | 3 | 20 | 20 | 0 | 737 | 8812 | 2788 |
-| sissbruecker__linkding-989 | gold | ami | bookmarks/models.py - bookmark_deleted | ✗ | 3 | 20 | 20 | 0 | 737 | 8580 | 2555 |
-| sissbruecker__linkding-989 | mini | ami | bookmarks/models.py - bookmark_deleted | ✗ | 3 | 20 | 20 | 0 | 737 | 8822 | 2797 |
-| sissbruecker__linkding-989 | mini | tianxi | bookmarks/models.py - bookmark_deleted | ✗ | 3 | 20 | 20 | 0 | 737 | 8821 | 2797 |
-| sissbruecker__linkding-989 | ami | tianxi | bookmarks/models.py - bookmark_deleted | ✗ | 3 | 20 | 20 | 0 | 737 | 8589 | 2564 |
-| pvlib__pvlib-python-2249 | mini | gold | pvlib/spa.py - julian_day_dt | ✗ | 1 | 1 | 1 | 0 | 1251 | 16808 | 3429 |
-| pvlib__pvlib-python-2249 | mini | ami | pvlib/spa.py - julian_day_dt | ✗ | 1 | 1 | 1 | 0 | 1251 | 16811 | 3432 |
-| pvlib__pvlib-python-2249 | tianxi | mini | pvlib/spa.py - julian_day_dt | ✗ | 1 | 1 | 1 | 0 | 1251 | 16802 | 3423 |
-| pybamm-team__pybamm-4644 | gold | mini | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | 426 | 1067525 | 1067517 | 0 | 1626 | 12960 | 6330 |
-| pybamm-team__pybamm-4644 | gold | ami | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | 426 | 1067525 | 1067517 | 0 | 1626 | 12836 | 6237 |
-| pybamm-team__pybamm-4644 | gold | tianxi | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | 426 | 1067525 | 1067525 | 0 | 1626 | 13501 | 6892 |
-| pybamm-team__pybamm-4644 | mini | ami | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | 426 | 1067517 | 1067517 | 0 | 1626 | 8962 | 3085 |
-| pybamm-team__pybamm-4644 | mini | tianxi | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | 426 | 1067517 | 1067525 | 0 | 1626 | 12921 | 5651 |
-| pybamm-team__pybamm-4644 | tianxi | ami | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | 426 | 1067525 | 1067517 | 0 | 1626 | 12797 | 5558 |
-| yt-dlp__yt-dlp-11425 | gold | mini | yt_dlp/cookies.py - LinuxChromeCookieDecryptor::__init__ | ✗ | 6 | 12 | 12 | 0 | 1003 | 28713 | 25501 |
-| yt-dlp__yt-dlp-11425 | ami | gold | yt_dlp/cookies.py - LinuxChromeCookieDecryptor::__init__ | ✗ | 6 | 12 | 12 | 0 | 1003 | 27792 | 24580 |
-| yt-dlp__yt-dlp-11425 | ami | mini | yt_dlp/cookies.py - LinuxChromeCookieDecryptor::__init__ | ✗ | 6 | 12 | 12 | 0 | 1003 | 27400 | 24188 |
-| yt-dlp__yt-dlp-11425 | tianxi | mini | yt_dlp/cookies.py - LinuxChromeCookieDecryptor::__init__ | ✗ | 6 | 12 | 12 | 0 | 1003 | 28707 | 25495 |
-| yt-dlp__yt-dlp-11425 | tianxi | ami | yt_dlp/cookies.py - LinuxChromeCookieDecryptor::__init__ | ✗ | 6 | 12 | 12 | 0 | 1003 | 27786 | 24574 |
-| amoffat__sh-744 | mini | gold | sh.py - RunningCommand::__await__ | ✗ | 1 | 2 | 2 | 1 | 179 | 15419 | 1970 |
+| task | patch 1 | patch 2 | target | no target | test dir | apis | traces 1 | traces 2 | dev diff | dev tests | chars PatchDiff exp | chars NoDevTest exp |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| conan-io__conan-17183 | gold | mini | conan/tools/google/bazel.py - Bazel::build | ✗ | test/unittests/tools/google | 2 | 10 | 2 | 0 | 4765 | 12718 | 10251 |
+| conan-io__conan-17183 | gold | ami | conan/tools/google/bazel.py - Bazel::build | ✗ | test/unittests/tools/google | 2 | 10 | 2 | 0 | 4765 | 14599 | 12132 |
+| conan-io__conan-17183 | mini | tianxi | conan/tools/google/bazel.py - Bazel::build | ✗ | test/unittests/tools/google | 2 | 2 | 10 | 0 | 4765 | 12644 | 10177 |
+| conan-io__conan-17183 | tianxi | ami | conan/tools/google/bazel.py - Bazel::build | ✗ | test/unittests/tools/google | 2 | 10 | 2 | 0 | 4765 | 14525 | 12058 |
+| matplotlib__matplotlib-29258 | gold | ami | lib/matplotlib/table.py - table | ✗ | lib/matplotlib/tests | 2 | 18 | 18 | 0 | 10111 | 16447 | 8536 |
+| matplotlib__matplotlib-29258 | ami | mini | lib/matplotlib/table.py - table | ✗ | lib/matplotlib/tests | 2 | 18 | 18 | 0 | 10111 | 16520 | 8609 |
+| matplotlib__matplotlib-29258 | ami | tianxi | lib/matplotlib/table.py - table | ✗ | lib/matplotlib/tests | 2 | 18 | 18 | 0 | 10111 | 16443 | 8532 |
+| pdm-project__pdm-3255 | mini | gold | src/pdm/cli/commands/publish/repository.py - Repository::__init__ | ✗ | tests/cli | 16 | 256 | 256 | 0 | 965 | 13848 | 4435 |
+| pdm-project__pdm-3255 | gold | ami | src/pdm/cli/commands/publish/repository.py - Repository::__init__ | ✗ | tests/cli | 16 | 256 | 256 | 0 | 965 | 13865 | 4452 |
+| pdm-project__pdm-3255 | gold | tianxi | src/pdm/cli/commands/publish/repository.py - Repository::__init__ | ✗ | tests/cli | 16 | 256 | 256 | 0 | 965 | 13865 | 4452 |
+| sissbruecker__linkding-989 | gold | mini | bookmarks/models.py - bookmark_deleted | ✗ | bookmarks/tests | 3 | 20 | 20 | 0 | 737 | 8812 | 2788 |
+| sissbruecker__linkding-989 | gold | ami | bookmarks/models.py - bookmark_deleted | ✗ | bookmarks/tests | 3 | 20 | 20 | 0 | 737 | 8580 | 2555 |
+| sissbruecker__linkding-989 | mini | ami | bookmarks/models.py - bookmark_deleted | ✗ | bookmarks/tests | 3 | 20 | 20 | 0 | 737 | 8822 | 2797 |
+| sissbruecker__linkding-989 | mini | tianxi | bookmarks/models.py - bookmark_deleted | ✗ | bookmarks/tests | 3 | 20 | 20 | 0 | 737 | 8821 | 2797 |
+| sissbruecker__linkding-989 | ami | tianxi | bookmarks/models.py - bookmark_deleted | ✗ | bookmarks/tests | 3 | 20 | 20 | 0 | 737 | 8589 | 2564 |
+| pvlib__pvlib-python-2249 | mini | gold | pvlib/spa.py - julian_day_dt | ✗ | pvlib/tests | 1 | 1 | 1 | 0 | 1251 | 16808 | 3429 |
+| pvlib__pvlib-python-2249 | mini | ami | pvlib/spa.py - julian_day_dt | ✗ | pvlib/tests | 1 | 1 | 1 | 0 | 1251 | 16811 | 3432 |
+| pvlib__pvlib-python-2249 | tianxi | mini | pvlib/spa.py - julian_day_dt | ✗ | pvlib/tests | 1 | 1 | 1 | 0 | 1251 | 16802 | 3423 |
+| pybamm-team__pybamm-4644 | gold | mini | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | tests/unit/test_models/test_full_battery_models/test_lithium_ion | 426 | 1067525 | 1067517 | 0 | 1626 | 12960 | 6330 |
+| pybamm-team__pybamm-4644 | gold | ami | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | tests/unit/test_models/test_full_battery_models/test_lithium_ion | 426 | 1067525 | 1067517 | 0 | 1626 | 12836 | 6237 |
+| pybamm-team__pybamm-4644 | gold | tianxi | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | tests/unit/test_models/test_full_battery_models/test_lithium_ion | 426 | 1067525 | 1067525 | 0 | 1626 | 13501 | 6892 |
+| pybamm-team__pybamm-4644 | mini | ami | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | tests/unit/test_models/test_full_battery_models/test_lithium_ion | 426 | 1067517 | 1067517 | 0 | 1626 | 8962 | 3085 |
+| pybamm-team__pybamm-4644 | mini | tianxi | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | tests/unit/test_models/test_full_battery_models/test_lithium_ion | 426 | 1067517 | 1067525 | 0 | 1626 | 12921 | 5651 |
+| pybamm-team__pybamm-4644 | tianxi | ami | src/pybamm/expression_tree/symbol.py - Symbol::__init__ | ✗ | tests/unit/test_models/test_full_battery_models/test_lithium_ion | 426 | 1067525 | 1067517 | 0 | 1626 | 12797 | 5558 |
+| yt-dlp__yt-dlp-11425 | gold | mini | yt_dlp/cookies.py - LinuxChromeCookieDecryptor::__init__ | ✗ | test | 6 | 12 | 12 | 0 | 1003 | 28713 | 25501 |
+| yt-dlp__yt-dlp-11425 | ami | gold | yt_dlp/cookies.py - LinuxChromeCookieDecryptor::__init__ | ✗ | test | 6 | 12 | 12 | 0 | 1003 | 27792 | 24580 |
+| yt-dlp__yt-dlp-11425 | ami | mini | yt_dlp/cookies.py - LinuxChromeCookieDecryptor::__init__ | ✗ | test | 6 | 12 | 12 | 0 | 1003 | 27400 | 24188 |
+| yt-dlp__yt-dlp-11425 | tianxi | mini | yt_dlp/cookies.py - LinuxChromeCookieDecryptor::__init__ | ✗ | test | 6 | 12 | 12 | 0 | 1003 | 28707 | 25495 |
+| yt-dlp__yt-dlp-11425 | tianxi | ami | yt_dlp/cookies.py - LinuxChromeCookieDecryptor::__init__ | ✗ | test | 6 | 12 | 12 | 0 | 1003 | 27786 | 24574 |
+| amoffat__sh-744 | mini | gold | sh.py - RunningCommand::__await__ | ✗ | tests | 1 | 2 | 2 | 1 | 179 | 15419 | 1970 |
 
 **How to read it:** `patch_1` / `patch_2` = which variant is shown as Patch 1 / Patch 2 (drawn once per pair, the same
 in both experiments); `target` = the public API the PatchDiff_exp prompt asks to test (file - function);
