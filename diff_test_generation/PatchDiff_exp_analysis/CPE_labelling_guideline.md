@@ -1,6 +1,4 @@
-# CPE labelling guideline
-
-Dec 14, 2026 · Rambod Ghandiparsi
+# Contextual Patch Equivalence (CPE) labelling guideline
 
 Companion to [CPE_framework.md](CPE_framework.md) (Contextual Patch Equivalence). Labels for PatchDiff\_exp are in [CPE_labels_PatchDiff_exp.xlsx](CPE_labels_PatchDiff_exp.xlsx).
 
