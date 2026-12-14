@@ -1,8 +1,6 @@
 # Contextual Patch Equivalence (CPE): a framework for differential patch analysis
 
-Dec 14, 2026 · Rambod Ghandiparsi
 
-> **Name.** This framework was first drafted as "patch equivalence levels". It is now called **Contextual Patch Equivalence (CPE)**: each level says how much context (the target function, the whole program, or the issue and the project's contract) is needed before two patches can be told apart. A pair's label is its **CPE level**.
 
 
 ## Summary
