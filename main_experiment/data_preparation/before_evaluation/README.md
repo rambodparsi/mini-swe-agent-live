@@ -112,14 +112,16 @@ run-llama__llama_deploy-330, run-llama__llama_deploy-356.
 ## Re-evaluating ami-agent on our server
 
 All 300 ami-agent patches, including the 10 empty ones (so the run stays complete), are evaluated with the same
-evaluator as gold and mini-SWE-agent. From the repository root:
+evaluator and the same local dataset copy as gold and mini-SWE-agent (`data/SWE-bench-Live`, revision
+`babb27e45e072219195db7a744bbf0d3c1a36e56`, recorded in `minilab/configs/dataset_revision.txt`). From the repository
+root, with `../SWE-bench-Live` set up as in [`minilab/README.md`](../../../minilab/README.md):
 
 ```bash
-DATASET=SWE-bench-Live/SWE-bench-Live SPLIT=lite WORKERS=4 \
+cat data/SWE-bench-Live/REVISION          # must print babb27e45e072219195db7a744bbf0d3c1a36e56
+DATASET=data/SWE-bench-Live SPLIT=lite WORKERS=4 \
   bash minilab/scripts/evaluate.sh main_experiment/data_preparation/before_evaluation/ami_eval_input
 ```
 
 `evaluate.sh` writes `ami_eval_input/eval/` (with `results.json` and per-task outputs) and `ami_eval_input/eval.log`.
-Use dataset revision `babb27e45e072219195db7a744bbf0d3c1a36e56`, the same as the gold and mini-SWE-agent run. Then
-move the outputs to [`../after_evaluation/ami-agent/`](../after_evaluation) as described there, and record the
+Then move the outputs to [`../after_evaluation/ami-agent/`](../after_evaluation) as described there, and record the
 SWE-bench-Live evaluator commit, date and number of workers.
