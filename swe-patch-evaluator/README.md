@@ -48,7 +48,7 @@ pip install -e swe-patch-evaluator          # needs typer, rich, pyyaml (already
 swe-patch-evaluator run swe-patch-evaluator/configs/ami_pilot.yaml --dry-run   # normalize, check images; no Docker run
 swe-patch-evaluator run swe-patch-evaluator/configs/ami_pilot.yaml             # 10 tasks
 swe-patch-evaluator run swe-patch-evaluator/configs/ami_problem_tasks.yaml     # 112 tasks
-swe-patch-evaluator history main_experiment/data_preparation/after_evaluation/evaluator_runs
+swe-patch-evaluator history main_experiment/data_preparation/after_evaluation/ami-agent/2_swe_patch_evaluator
 ```
 
 Options: `--tasks id1,id2` and `--workers N` override the config for one run. Long runs: start them in `tmux`.

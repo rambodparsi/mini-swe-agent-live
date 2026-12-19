@@ -123,5 +123,4 @@ DATASET=data/SWE-bench-Live SPLIT=lite WORKERS=4 \
 ```
 
 `evaluate.sh` writes `ami_eval_input/eval/` (with `results.json` and per-task outputs) and `ami_eval_input/eval.log`.
-Then move the outputs to [`../after_evaluation/ami-agent/`](../after_evaluation) as described there, and record the
-SWE-bench-Live evaluator commit, date and number of workers.
+The outputs of this run are in [`../after_evaluation/ami-agent/1_first_server_run/`](../after_evaluation/README.md).

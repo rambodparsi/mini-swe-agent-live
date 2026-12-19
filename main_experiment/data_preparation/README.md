@@ -38,6 +38,8 @@ the failing-test names for almost every task and hints for about two thirds of t
 | Folder | Content |
 |---|---|
 | [`before_evaluation/`](before_evaluation/README.md) | the original patches and results of the three runs, the ami-agent problem list, and the input and command for evaluating ami-agent on our server |
-| [`after_evaluation/`](after_evaluation/README.md) | gold and mini-SWE-agent unchanged, ami-agent with the results from our server, and the comparison with the leaderboard results (to be filled in) |
+| [`after_evaluation/`](after_evaluation/README.md) | gold and mini-SWE-agent unchanged; ami-agent in three steps: first server run, problem tasks with the swe-patch-evaluator, final results |
 
-`build_before_evaluation.py` rebuilds `before_evaluation/` from `agent_runs/` (run it from the repository root).
+`build_before_evaluation.py` rebuilds `before_evaluation/` from `agent_runs/`; `analyse_first_server_run.py` builds
+the cause table of the first server run; `build_final_ami_results.py` builds the final ami-agent results (all from the
+repository root).
