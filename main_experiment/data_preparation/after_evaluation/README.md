@@ -104,7 +104,27 @@ from the normalization.
 Checked before running: the evaluator's parser and grading reproduce step 1's `status.json`, `report.json` and
 `results.json` for all 290 evaluated tasks.
 
-**Results: pending.** The pilot is running. The results and the comparison with step 1 will be added here.
+**Pilot (2026-12-19, 10 tasks, 8 workers, 49 min): the evaluator works as intended.**
+[Run folder](ami-agent/2_swe_patch_evaluator/ami_pilot/20261219-184556/summary.md).
+
+| Task | Rule | Step 1 | Pilot | FAIL_TO_PASS step 1 → pilot |
+|---|---|---|---|---|
+| pvlib-2249 | repair | failed | **resolved** | 0/7 → 7/7 |
+| mesa-2394 | repair | failed | **resolved** | 0/1 → 1/1 |
+| haystack-8489 | repair | failed | failed | 0/4 → 1/4 (patch now applies; failed on the leaderboard too) |
+| haystack-8799 | drop tests | resolved | resolved | 6/6 → 6/6 |
+| dynaconf-1225 | drop tests | resolved | resolved | 5/5 → 5/5 |
+| starlette-2812 | drop tests | failed (2 PASS_TO_PASS) | failed (same 2) | 2/2 → 2/2 |
+| briefcase-2088, checkov-7002 | control | resolved | resolved | same |
+| cfn-lint-3866, conan-17366 | control | failed | failed | same |
+
+- **Controls:** all 4 give the same result and the same test counts as step 1.
+- **Repaired patches:** all 3 now apply (`pred_apply: ok`), and the 2 that the leaderboard resolved are resolved here
+  too.
+- **Dropped test files:** the 3 patches whose test-file changes were dropped give the same result as in step 1.
+- **Run time:** conan-17366 alone took 48 minutes of the 49.
+
+**Problem tasks (112): pending.**
 
 ## Step 3: final ami-agent results
 
