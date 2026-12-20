@@ -1,0 +1,82 @@
+diff --git a/src/tox/config/loader/stringify.py b/src/tox/config/loader/stringify.py
+index 94d7d96a..cb2a10ae 100644
+--- a/src/tox/config/loader/stringify.py
++++ b/src/tox/config/loader/stringify.py
+@@ -21,6 +21,8 @@ def stringify(value: Any) -> tuple[str, bool]:  # noqa: PLR0911
+         return str(value), False
+     if isinstance(value, Mapping):
+         return "\n".join(f"{stringify(k)[0]}={stringify(v)[0]}" for k, v in value.items()), True
++    if isinstance(value, list) and all(isinstance(i, str) for i in value):
++        return ", ".join(value), False
+     if isinstance(value, Sequence):
+         return "\n".join(stringify(i)[0] for i in value), True
+     if isinstance(value, Set):  # sort it to make it stable
+diff --git a/src/tox/tox_env/python/runner.py b/src/tox/tox_env/python/runner.py
+index 336476ef..fa694b29 100644
+--- a/src/tox/tox_env/python/runner.py
++++ b/src/tox/tox_env/python/runner.py
+@@ -2,9 +2,10 @@
+ 
+ from __future__ import annotations
+ 
++import sys
+ from abc import ABC
+ from functools import partial
+-from typing import TYPE_CHECKING, Set
++from typing import TYPE_CHECKING, List, Set
+ 
+ from packaging.utils import canonicalize_name
+ 
+@@ -37,6 +38,12 @@ class PythonRun(Python, RunToxEnv, ABC):
+             default=PythonDeps("", root),
+             desc="Name of the python dependencies as specified by PEP-440",
+         )
++        self.conf.add_config(
++            keys=["dependency_groups", "dependency-groups"],
++            of_type=List[str],
++            default=[],
++            desc="dependency groups to install from pyproject.toml (PEP 735)",
++        )
+         add_skip_missing_interpreters_to_core(self.core, self.options)
+ 
+     @property
+@@ -87,11 +94,39 @@ class PythonRun(Python, RunToxEnv, ABC):
+     def _setup_env(self) -> None:
+         super()._setup_env()
+         self._install_deps()
++        self._install_dependency_groups()
+ 
+     def _install_deps(self) -> None:
+         requirements_file: PythonDeps = self.conf["deps"]
+         self._install(requirements_file, PythonRun.__name__, "deps")
+ 
++    def _install_dependency_groups(self) -> None:
++        groups: list[str] = self.conf["dependency_groups"]
++        if not groups:
++            return
++        if sys.version_info >= (3, 11):
++            import tomllib  # noqa: PLC0415
++        else:
++            import tomli as tomllib  # noqa: PLC0415
++        from packaging.dependency_groups import resolve_dependency_groups  # noqa: PLC0415
++
++        pyproject_file = self.core["tox_root"] / "pyproject.toml"
++        if not pyproject_file.exists():
++            msg = f"dependency groups defined but no pyproject.toml found at {pyproject_file}"
++            raise HandledError(msg)
++        with pyproject_file.open("rb") as f:
++            pyproject = tomllib.load(f)
++        raw_groups = pyproject.get("dependency-groups")
++        if raw_groups is None:
++            msg = "dependency groups defined but no [dependency-groups] table in pyproject.toml"
++            raise HandledError(msg)
++        try:
++            deps = resolve_dependency_groups(raw_groups, *groups)
++        except Exception as exc:
++            raise HandledError(str(exc)) from exc
++        root = self.core["toxinidir"]
++        self._install(PythonDeps("\n".join(deps), root), PythonRun.__name__, "dependency_groups")
++
+     def _build_packages(self) -> list[Package]:
+         package_env = self.package_env
+         assert package_env is not None  # noqa: S101

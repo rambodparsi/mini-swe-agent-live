@@ -1,0 +1,158 @@
+diff --git a/src/pybamm/CITATIONS.bib b/src/pybamm/CITATIONS.bib
+index f7ec22f09..d6e767ef8 100644
+--- a/src/pybamm/CITATIONS.bib
++++ b/src/pybamm/CITATIONS.bib
+@@ -810,6 +810,17 @@ doi = {10.1149/2.042302jes}
+   year={2023}
+ }
+ 
++@article{Axen2022,
++  title = {A framework for the modelling of the voltage hysteresis of lithium-ion battery cells},
++  journal = {Journal of Energy Storage},
++  volume = {55},
++  pages = {103985},
++  year = {2022},
++  issn = {2352-152X},
++  doi = {https://doi.org/10.1016/j.est.2022.103985},
++  author = {Axen, Isaac and Lien, Vanadis},
++}
++
+ @article{Wycisk2022,
+   title = {Modified Plett-model for modeling voltage hysteresis in lithium-ion cells},
+   journal = {Journal of Energy Storage},
+diff --git a/src/pybamm/models/full_battery_models/base_battery_model.py b/src/pybamm/models/full_battery_models/base_battery_model.py
+index 0678df8bd..66fb53d37 100644
+--- a/src/pybamm/models/full_battery_models/base_battery_model.py
++++ b/src/pybamm/models/full_battery_models/base_battery_model.py
+@@ -102,7 +102,7 @@ class BatteryModelOptions(pybamm.FuzzyDict):
+                 reactions.
+             * "open-circuit potential" : str
+                 Sets the model for the open circuit potential. Can be "single"
+-                (default), "current sigmoid", "Wycisk", or "MSMR". If "MSMR" then the "particle"
++                (default), "current sigmoid", "Wycisk", "Axen", or "MSMR". If "MSMR" then the "particle"
+                 option must also be "MSMR". A 2-tuple can be provided for different
+                 behaviour in negative and positive electrodes.
+             * "operating mode" : str
+@@ -273,7 +273,7 @@ class BatteryModelOptions(pybamm.FuzzyDict):
+                 "stress and reaction-driven",
+             ],
+             "number of MSMR reactions": ["none"],
+-            "open-circuit potential": ["single", "current sigmoid", "MSMR", "Wycisk"],
++            "open-circuit potential": ["single", "current sigmoid", "MSMR", "Wycisk", "Axen"],
+             "operating mode": [
+                 "current",
+                 "voltage",
+diff --git a/src/pybamm/models/full_battery_models/lithium_ion/base_lithium_ion_model.py b/src/pybamm/models/full_battery_models/lithium_ion/base_lithium_ion_model.py
+index 3c9595eb2..2e95c5c41 100644
+--- a/src/pybamm/models/full_battery_models/lithium_ion/base_lithium_ion_model.py
++++ b/src/pybamm/models/full_battery_models/lithium_ion/base_lithium_ion_model.py
+@@ -273,6 +273,9 @@ class BaseModel(pybamm.BaseBatteryModel):
+                 elif ocp_option == "Wycisk":
+                     pybamm.citations.register("Wycisk2022")
+                     ocp_model = ocp_submodels.WyciskOpenCircuitPotential
++                elif ocp_option == "Axen":
++                    pybamm.citations.register("Axen2022")
++                    ocp_model = ocp_submodels.AxenOpenCircuitPotential
+                 elif ocp_option == "MSMR":
+                     ocp_model = ocp_submodels.MSMROpenCircuitPotential
+                 self.submodels[f"{domain} {phase} open-circuit potential"] = ocp_model(
+diff --git a/src/pybamm/models/submodels/interface/open_circuit_potential/__init__.py b/src/pybamm/models/submodels/interface/open_circuit_potential/__init__.py
+index 731327404..621e49d06 100644
+--- a/src/pybamm/models/submodels/interface/open_circuit_potential/__init__.py
++++ b/src/pybamm/models/submodels/interface/open_circuit_potential/__init__.py
+@@ -3,5 +3,6 @@ from .single_ocp import SingleOpenCircuitPotential
+ from .current_sigmoid_ocp import CurrentSigmoidOpenCircuitPotential
+ from .msmr_ocp import MSMROpenCircuitPotential
+ from .wycisk_ocp import WyciskOpenCircuitPotential
++from .axen_ocp import AxenOpenCircuitPotential
+ 
+-__all__ = ['base_ocp', 'current_sigmoid_ocp', 'msmr_ocp', 'single_ocp', 'wycisk_ocp']
++__all__ = ['base_ocp', 'current_sigmoid_ocp', 'msmr_ocp', 'single_ocp', 'wycisk_ocp', 'axen_ocp']
+diff --git a/src/pybamm/parameters/lithium_ion_parameters.py b/src/pybamm/parameters/lithium_ion_parameters.py
+index 118401953..ae613c75a 100644
+--- a/src/pybamm/parameters/lithium_ion_parameters.py
++++ b/src/pybamm/parameters/lithium_ion_parameters.py
+@@ -460,6 +460,12 @@ class ParticleLithiumIonParameters(BaseParameters):
+         self.hysteresis_switch = pybamm.Parameter(
+             f"{pref}{Domain} particle hysteresis switching factor"
+         )
++        self.hysteresis_decay_lith = pybamm.Parameter(
++            f"{pref}{Domain} particle hysteresis decay rate for lithiation"
++        )
++        self.hysteresis_decay_delith = pybamm.Parameter(
++            f"{pref}{Domain} particle hysteresis decay rate for delithiation"
++        )
+         self.h_init = pybamm.Parameter(
+             f"{pref}Initial hysteresis state in {domain} electrode"
+         )
+diff --git a/tests/unit/test_models/test_full_battery_models/test_base_battery_model.py b/tests/unit/test_models/test_full_battery_models/test_base_battery_model.py
+index dc056523a..2950f1e93 100644
+--- a/tests/unit/test_models/test_full_battery_models/test_base_battery_model.py
++++ b/tests/unit/test_models/test_full_battery_models/test_base_battery_model.py
+@@ -34,7 +34,7 @@ PRINT_OPTIONS_OUTPUT = """\
+ 'lithium plating porosity change': 'false' (possible: ['false', 'true'])
+ 'loss of active material': 'stress-driven' (possible: ['none', 'stress-driven', 'reaction-driven', 'current-driven', 'stress and reaction-driven'])
+ 'number of MSMR reactions': 'none' (possible: ['none'])
+-'open-circuit potential': 'single' (possible: ['single', 'current sigmoid', 'MSMR', 'Wycisk'])
++'open-circuit potential': 'single' (possible: ['single', 'current sigmoid', 'MSMR', 'Wycisk', 'Axen'])
+ 'operating mode': 'current' (possible: ['current', 'voltage', 'power', 'differential power', 'explicit power', 'resistance', 'differential resistance', 'explicit resistance', 'CCCV'])
+ 'particle': 'Fickian diffusion' (possible: ['Fickian diffusion', 'uniform profile', 'quadratic profile', 'quartic profile', 'MSMR'])
+ 'particle mechanics': 'swelling only' (possible: ['none', 'swelling only', 'swelling and cracking'])
+diff --git a/tests/unit/test_models/test_full_battery_models/test_lithium_ion/base_lithium_ion_tests.py b/tests/unit/test_models/test_full_battery_models/test_lithium_ion/base_lithium_ion_tests.py
+index d7d061f2b..010e59aa6 100644
+--- a/tests/unit/test_models/test_full_battery_models/test_lithium_ion/base_lithium_ion_tests.py
++++ b/tests/unit/test_models/test_full_battery_models/test_lithium_ion/base_lithium_ion_tests.py
+@@ -503,6 +503,10 @@ class BaseUnitTestLithiumIon:
+         options = {"open-circuit potential": "Wycisk"}
+         self.check_well_posedness(options)
+ 
++    def test_well_posed_axen_ocp(self):
++        options = {"open-circuit potential": "Axen"}
++        self.check_well_posedness(options)
++
+     def test_well_posed_msmr(self):
+         options = {
+             "open-circuit potential": "MSMR",
+diff --git a/tests/unit/test_models/test_full_battery_models/test_lithium_ion/test_dfn.py b/tests/unit/test_models/test_full_battery_models/test_lithium_ion/test_dfn.py
+index 56f4c76f4..e5f5b11c7 100644
+--- a/tests/unit/test_models/test_full_battery_models/test_lithium_ion/test_dfn.py
++++ b/tests/unit/test_models/test_full_battery_models/test_lithium_ion/test_dfn.py
+@@ -52,6 +52,20 @@ class TestDFN(BaseUnitTestLithiumIon):
+         }
+         self.check_well_posedness(options)
+ 
++    def test_well_posed_axen_ocp_with_psd(self):
++        options = {
++            "open-circuit potential": "Axen",
++            "particle size": "distribution",
++        }
++        self.check_well_posedness(options)
++
++    def test_well_posed_axen_ocp_with_composite(self):
++        options = {
++            "open-circuit potential": (("Axen", "single"), "single"),
++            "particle phases": ("2", "1"),
++        }
++        self.check_well_posedness(options)
++
+     def test_well_posed_external_circuit_explicit_power(self):
+         options = {"operating mode": "explicit power"}
+         self.check_well_posedness(options)
+diff --git a/tests/unit/test_models/test_full_battery_models/test_lithium_ion/test_mpm.py b/tests/unit/test_models/test_full_battery_models/test_lithium_ion/test_mpm.py
+index c548aba49..d28eb2374 100644
+--- a/tests/unit/test_models/test_full_battery_models/test_lithium_ion/test_mpm.py
++++ b/tests/unit/test_models/test_full_battery_models/test_lithium_ion/test_mpm.py
+@@ -103,6 +103,13 @@ class TestMPM:
+         model = pybamm.lithium_ion.MPM(options)
+         model.check_well_posedness()
+ 
++    def test_axen_ocp(self):
++        options = {
++            "open-circuit potential": "Axen",
++        }
++        model = pybamm.lithium_ion.MPM(options)
++        model.check_well_posedness()
++
+     def test_mpm_with_lithium_plating(self):
+         options = {
+             "lithium plating": "irreversible",

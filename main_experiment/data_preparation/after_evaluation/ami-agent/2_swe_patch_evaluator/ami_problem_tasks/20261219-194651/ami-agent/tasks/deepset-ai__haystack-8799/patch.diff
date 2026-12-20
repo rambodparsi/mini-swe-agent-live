@@ -1,0 +1,134 @@
+diff --git a/haystack/core/pipeline/draw.py b/haystack/core/pipeline/draw.py
+index b367696d8..dce73d2fc 100644
+--- a/haystack/core/pipeline/draw.py
++++ b/haystack/core/pipeline/draw.py
+@@ -5,6 +5,7 @@
+ import base64
+ import json
+ import zlib
++from typing import Any, Dict, Optional
+ 
+ import networkx  # type:ignore
+ import requests
+@@ -54,7 +55,7 @@ ARROWTAIL_OPTIONAL = "-."
+ ARROWHEAD_MANDATORY = "-->"
+ ARROWHEAD_OPTIONAL = ".->"
+ MERMAID_STYLED_TEMPLATE = """
+-%%{{ init: {{'theme': 'neutral' }} }}%%
++%%{{ init: {params} }}%%
+ 
+ graph TD;
+ 
+@@ -64,12 +65,38 @@ classDef component text-align:center;
+ """
+ 
+ 
+-def _to_mermaid_image(graph: networkx.MultiDiGraph):
++def _validate_mermaid_params(params: Dict[str, Any]) -> None:
++    valid_formats = {"img", "svg", "pdf"}
++    valid_img_types = {"jpeg", "png", "webp"}
++    valid_themes = {"default", "neutral", "dark", "forest"}
++    params.setdefault("format", "img")
++    params.setdefault("type", "png")
++    params.setdefault("theme", "neutral")
++    if params["format"] not in valid_formats:
++        raise ValueError(f"Invalid image format: {params['format']}. Valid options are: {valid_formats}.")
++    if params["format"] == "img" and params["type"] not in valid_img_types:
++        raise ValueError(f"Invalid image type: {params['type']}. Valid options are: {valid_img_types}.")
++    if params["theme"] not in valid_themes:
++        raise ValueError(f"Invalid theme: {params['theme']}. Valid options are: {valid_themes}.")
++    if "scale" in params and not 1 <= params["scale"] <= 3:
++        raise ValueError("Scale must be a number between 1 and 3.")
++    if "scale" in params and not ("width" in params or "height" in params):
++        raise ValueError("Scale is only allowed when width or height is set.")
++
++
++def _to_mermaid_image(
++    graph: networkx.MultiDiGraph, server_url: str = "https://mermaid.ink", params: Optional[dict] = None
++) -> bytes:
+     """
+-    Renders a pipeline using Mermaid (hosted version at 'https://mermaid.ink'). Requires Internet access.
++    Renders a pipeline using a Mermaid server.
+     """
++    if params is None:
++        params = {}
++    _validate_mermaid_params(params)
++    theme = params.get("theme")
++    init_params = json.dumps({"theme": theme})
+     # Copy the graph to avoid modifying the original
+-    graph_styled = _to_mermaid_text(graph.copy())
++    graph_styled = _to_mermaid_text(graph.copy(), init_params)
+     json_string = json.dumps({"code": graph_styled})
+ 
+     #  Uses the DEFLATE algorithm at the highest level for smallest size
+@@ -77,14 +104,25 @@ def _to_mermaid_image(graph: networkx.MultiDiGraph):
+     compressed_data = compressor.compress(json_string.encode("utf-8")) + compressor.flush()
+     compressed_url_safe_base64 = base64.urlsafe_b64encode(compressed_data).decode("utf-8").strip()
+ 
+-    url = f"https://mermaid.ink/img/pako:{compressed_url_safe_base64}?type=png"
++    endpoint_format = params.get("format", "img")
++    url = f"{server_url}/{endpoint_format}/pako:{compressed_url_safe_base64}"
++    query_params = []
++    for key, value in params.items():
++        if key not in {"theme", "format"}:
++            if value is True:
++                query_params.append(f"{key}")
++            else:
++                query_params.append(f"{key}={value}")
++    if query_params:
++        url += "?" + "&".join(query_params)
+ 
+     logger.debug("Rendering graph at {url}", url=url)
+     try:
+         resp = requests.get(url, timeout=10)
+         if resp.status_code >= 400:
+             logger.warning(
+-                "Failed to draw the pipeline: https://mermaid.ink/img/ returned status {status_code}",
++                "Failed to draw the pipeline: {server_url} returned status {status_code}",
++                server_url=server_url,
+                 status_code=resp.status_code,
+             )
+             logger.info("Exact URL requested: {url}", url=url)
+@@ -93,18 +131,16 @@ def _to_mermaid_image(graph: networkx.MultiDiGraph):
+ 
+     except Exception as exc:  # pylint: disable=broad-except
+         logger.warning(
+-            "Failed to draw the pipeline: could not connect to https://mermaid.ink/img/ ({error})", error=exc
++            "Failed to draw the pipeline: could not connect to {server_url} ({error})", server_url=server_url, error=exc
+         )
+         logger.info("Exact URL requested: {url}", url=url)
+         logger.warning("No pipeline diagram will be saved.")
+-        raise PipelineDrawingError(
+-            "There was an issue with https://mermaid.ink/, see the stacktrace for details."
+-        ) from exc
++        raise PipelineDrawingError(f"There was an issue with {server_url}, see the stacktrace for details.") from exc
+ 
+     return resp.content
+ 
+ 
+-def _to_mermaid_text(graph: networkx.MultiDiGraph) -> str:
++def _to_mermaid_text(graph: networkx.MultiDiGraph, init_params: str = "{'theme': 'neutral'}") -> str:
+     """
+     Converts a Networkx graph into Mermaid syntax.
+ 
+@@ -153,7 +189,7 @@ def _to_mermaid_text(graph: networkx.MultiDiGraph) -> str:
+     ]
+     connections = "\n".join(connections_list + input_connections + output_connections)
+ 
+-    graph_styled = MERMAID_STYLED_TEMPLATE.format(connections=connections)
++    graph_styled = MERMAID_STYLED_TEMPLATE.format(params=init_params, connections=connections)
+     logger.debug("Mermaid diagram:\n{diagram}", diagram=graph_styled)
+ 
+     return graph_styled
+diff --git a/pyproject.toml b/pyproject.toml
+index 9a5f15070..3ad10c491 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -257,6 +257,7 @@ addopts = "--strict-markers"
+ markers = [
+   "unit: unit tests",
+   "integration: integration tests",
++  "flaky: flaky tests that may need reruns",
+ 
+   "generator: generator tests",
+   "summarizer: summarizer tests",

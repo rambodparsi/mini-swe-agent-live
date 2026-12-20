@@ -125,7 +125,7 @@ def evaluate(job: Job, cfg, phase) -> dict:
     report = grade(raw["status"], i["FAIL_TO_PASS"], i["PASS_TO_PASS"])
     record |= {
         "outcome": "resolved" if report["resolved"] else "failed",
-        "reason": reason(report, raw["status"], raw["pred_apply"], raw["test_apply"]),
+        "reason": reason(report, raw["status"], raw["pred_apply"], raw["test_apply"], raw["timed_out"]),
         "resolved": report["resolved"],
         "pred_apply": raw["pred_apply"],
         "test_apply": raw["test_apply"],

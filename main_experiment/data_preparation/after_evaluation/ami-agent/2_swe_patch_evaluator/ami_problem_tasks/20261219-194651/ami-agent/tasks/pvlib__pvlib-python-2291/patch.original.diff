@@ -1,0 +1,76 @@
+diff --git a/pvlib/ivtools/sdm.py b/pvlib/ivtools/sdm.py
+index 07bd6e23..7d892705 100644
+--- a/pvlib/ivtools/sdm.py
++++ b/pvlib/ivtools/sdm.py
+@@ -120,7 +120,7 @@ def fit_cec_sam(celltype, v_mp, i_mp, v_oc, i_sc, alpha_sc, beta_voc,
+ 
+ def fit_desoto(v_mp, i_mp, v_oc, i_sc, alpha_sc, beta_voc, cells_in_series,
+                EgRef=1.121, dEgdT=-0.0002677, temp_ref=25, irrad_ref=1000,
+-               root_kwargs={}):
++               root_kwargs={}, init_guess=None):
+     """
+     Calculates the parameters for the De Soto single diode model.
+ 
+@@ -168,6 +168,10 @@ def fit_desoto(v_mp, i_mp, v_oc, i_sc, alpha_sc, beta_voc, cells_in_series,
+         Reference irradiance condition [W/m2]
+     root_kwargs : dictionary, optional
+         Dictionary of arguments to pass onto scipy.optimize.root()
++    init_guess : dict, optional
++        Dictionary of initial guesses for the parameters. Keys can be
++        any subset of ``{'I_L_ref', 'I_o_ref', 'R_s', 'R_sh_ref',
++        'a_ref'}``. Values not provided use the defaults from [1]_.
+ 
+     Returns
+     -------
+@@ -219,6 +223,20 @@ def fit_desoto(v_mp, i_mp, v_oc, i_sc, alpha_sc, beta_voc, cells_in_series,
+     IL_0 = i_sc
+     Io_0 = i_sc * np.exp(-v_oc/a_0)
+     Rs_0 = (a_0*np.log1p((IL_0-i_mp)/Io_0) - v_mp)/i_mp
++
++    if init_guess is not None:
++        guard = {'I_L_ref', 'I_o_ref', 'R_s', 'R_sh_ref', 'a_ref'}
++        bad = set(init_guess) - guard
++        if bad:
++            raise KeyError(
++                'init_guess keys must be a subset of '
++                f'{guard}, got extra keys {bad}')
++        IL_0 = init_guess.get('I_L_ref', IL_0)
++        Io_0 = init_guess.get('I_o_ref', Io_0)
++        Rs_0 = init_guess.get('R_s', Rs_0)
++        Rsh_0 = init_guess.get('R_sh_ref', Rsh_0)
++        a_0 = init_guess.get('a_ref', a_0)
++
+     # params_i : initial values vector
+     params_i = np.array([IL_0, Io_0, Rs_0, Rsh_0, a_0])
+ 
+diff --git a/pvlib/tests/ivtools/test_sdm.py b/pvlib/tests/ivtools/test_sdm.py
+index d4cc7db1..aefa387a 100644
+--- a/pvlib/tests/ivtools/test_sdm.py
++++ b/pvlib/tests/ivtools/test_sdm.py
+@@ -405,3 +405,26 @@ def test_pvsyst_temperature_coeff():
+         params['I_L_ref'], params['I_o_ref'], params['R_sh_ref'],
+         params['R_sh_0'], params['R_s'], params['cells_in_series'])
+     assert_allclose(gamma_pdc, expected, rtol=0.0005)
++
++
++
++def test_fit_desoto_init_guess():
++    result, _ = sdm.fit_desoto(v_mp=31.0, i_mp=8.71, v_oc=38.3, i_sc=9.43,
++                               alpha_sc=0.005658, beta_voc=-0.13788,
++                               cells_in_series=60,
++                               init_guess={'R_sh_ref': 500.0})
++    result_expected = {'I_L_ref': 9.45232,
++                       'I_o_ref': 3.22460e-10,
++                       'R_s': 0.297814,
++                       'R_sh_ref': 125.798,
++                       'a_ref': 1.59128}
++    for k, v in result_expected.items():
++        assert np.isclose(result[k], v, rtol=1e-4)
++
++
++def test_fit_desoto_init_bad_key():
++    with pytest.raises(KeyError):
++        sdm.fit_desoto(v_mp=31.0, i_mp=8.71, v_oc=38.3, i_sc=9.43,
++                       alpha_sc=0.005658, beta_voc=-0.13788,
++                       cells_in_series=60,
++                       init_guess={'bad_key': 1.0})

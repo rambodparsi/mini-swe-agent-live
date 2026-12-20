@@ -1,0 +1,316 @@
+diff --git a/dynaconf/loaders/__init__.py b/dynaconf/loaders/__init__.py
+index 153b64d..d31a826 100644
+--- a/dynaconf/loaders/__init__.py
++++ b/dynaconf/loaders/__init__.py
+@@ -317,42 +317,62 @@ def settings_loader(
+         py_loader.load(obj, mod_file, key=key, validate=validate)
+ 
+         # load from the current env e.g: development_settings.py
++        # counting on the case where env is a comma separated string
+         env = env or obj.current_env
+-        if mod_file.endswith(".py"):
+-            if ".secrets.py" == mod_file:
+-                tmpl = ".{0}_{1}{2}"
+-                mod_file = "secrets.py"
+-            else:
+-                tmpl = "{0}_{1}{2}"
+-
+-            dirname = os.path.dirname(mod_file)
+-            filename, extension = os.path.splitext(os.path.basename(mod_file))
+-            new_filename = tmpl.format(env.lower(), filename, extension)
+-            env_mod_file = os.path.join(dirname, new_filename)
+-            global_filename = tmpl.format("global", filename, extension)
+-            global_mod_file = os.path.join(dirname, global_filename)
++        if env and isinstance(env, str):
++            for env_name in env.split(","):
++                _load_from_env_named_file(
++                    obj, env_name.strip(), key, validate, mod_file
++                )
++
++
++def _load_from_env_named_file(obj, env, key, validate, mod_file):
++    """Load from env named file e.g: development_settings.py"""
++    if mod_file.endswith(".py"):
++        if ".secrets.py" == mod_file:
++            tmpl = ".{0}_{1}{2}"
++            mod_file = "secrets.py"
+         else:
+-            env_mod_file = f"{env.lower()}_{mod_file}"
+-            global_mod_file = f"global_{mod_file}"
+-
+-        py_loader.load(
+-            obj,
+-            env_mod_file,
+-            identifier=f"py_{env.upper()}",
+-            silent=True,
+-            key=key,
+-            validate=validate,
+-        )
++            tmpl = "{0}_{1}{2}"
++
++        dirname = os.path.dirname(mod_file)
++        filename, extension = os.path.splitext(os.path.basename(mod_file))
++        new_filename = tmpl.format(env.lower(), filename, extension)
++        env_mod_file = os.path.join(dirname, new_filename)
++        global_filename = tmpl.format("global", filename, extension)
++        global_mod_file = os.path.join(dirname, global_filename)
++    else:
++        parts = mod_file.rsplit(".", 1)
++        if len(parts) > 1:
++            head, tail = parts
++        else:
++            head, tail = None, parts[0]
++        tail = f"{env.lower()}_{tail}"
++        if head:
++            env_mod_file = f"{head}.{tail}"
++            global_mod_file = f"{head}.global_{tail}"
++        else:
++            env_mod_file = tail
++            global_mod_file = f"global_{tail}"
++
++    py_loader.load(
++        obj,
++        env_mod_file,
++        identifier=f"py_{env.upper()}",
++        silent=True,
++        key=key,
++        validate=validate,
++    )
+ 
+-        # load from global_settings.py
+-        py_loader.load(
+-            obj,
+-            global_mod_file,
+-            identifier="py_global",
+-            silent=True,
+-            key=key,
+-            validate=validate,
+-        )
++    # load from global_settings.py
++    py_loader.load(
++        obj,
++        global_mod_file,
++        identifier="py_global",
++        silent=True,
++        key=key,
++        validate=validate,
++    )
+ 
+ 
+ def enable_external_loaders(obj):
+diff --git a/dynaconf/loaders/env_loader.py b/dynaconf/loaders/env_loader.py
+index a563b4e..a073ab8 100644
+--- a/dynaconf/loaders/env_loader.py
++++ b/dynaconf/loaders/env_loader.py
+@@ -24,6 +24,8 @@ def load(obj, env=None, silent=True, key=None, validate=False):
+     `DYNACONF_` (default global) or `$(ENVVAR_PREFIX_FOR_DYNACONF)_`
+     """
+     global_prefix = obj.get("ENVVAR_PREFIX_FOR_DYNACONF")
++    if global_prefix is None:
++        return
+     if global_prefix is False or global_prefix.upper() != "DYNACONF":
+         load_from_env(
+             obj,
+diff --git a/dynaconf/utils/__init__.py b/dynaconf/utils/__init__.py
+index 1a1632e..c7d01fa 100644
+--- a/dynaconf/utils/__init__.py
++++ b/dynaconf/utils/__init__.py
+@@ -390,14 +390,18 @@ def build_env_list(obj: Settings | LazySettings, env: str | None) -> list[str]:
+     if global_env not in env_list:
+         env_list.append(global_env)
+ 
+-    # add the current env
++    # add the current env counting on the case where it is a comma separated list
+     current_env = obj.current_env
+-    if current_env and current_env.lower() not in env_list:
+-        env_list.append(current_env.lower())
+-
+-    # add a manually set env
+-    if env and env.lower() not in env_list:
+-        env_list.append(env.lower())
++    if current_env and isinstance(current_env, str):
++        for item in current_env.split(","):
++            if item and (_name := item.strip().lower()) not in env_list:
++                env_list.append(_name)
++
++    # add a manually set env counting on the case where it is a comma separated list
++    if env and isinstance(env, str):
++        for item in env.split(","):
++            if item and (_name := item.strip().lower()) not in env_list:
++                env_list.append(_name)
+ 
+     # add the [global] env
+     env_list.append("global")
+diff --git a/tests/test_settings_loader.py b/tests/test_settings_loader.py
+new file mode 100644
+index 0000000..efd86ca
+--- /dev/null
++++ b/tests/test_settings_loader.py
+@@ -0,0 +1,167 @@
++from __future__ import annotations
++
++from dynaconf import Dynaconf
++from dynaconf.loaders import settings_loader
++
++
++def test_load_using_settings_loader(tmpdir):
++    settings = Dynaconf(envvar_prefix=None)
++    dummy_folder = tmpdir.mkdir("dummy1")
++
++    dummy_folder.join("dummy_module.py").write('FOOB = "bar"')
++    dummy_folder.join("__init__.py").write('print("initing dummy...")')
++
++    settings_loader(settings, "dummy1.dummy_module")
++    assert settings.exists("FOOB")
++    assert settings.FOOB == "bar"
++
++
++def test_load_using_settings_loader_with_environments(tmpdir):
++    settings = Dynaconf(environments=True)
++    dummy_folder = tmpdir.mkdir("dummy2")
++
++    dummy_folder.join("dummy_module.py").write('FOOB = "bar"')
++    dummy_folder.join("__init__.py").write('print("initing dummy...")')
++
++    settings_loader(settings, "dummy2.dummy_module")
++
++    assert settings.exists("FOOB")
++    assert settings.FOOB == "bar"
++    assert settings.current_env == "DEVELOPMENT"
++
++
++def test_load_using_settings_loader_with_temporary_env(tmpdir):
++    settings = Dynaconf(environments=True)
++    dummya_folder = tmpdir.mkdir("dummya")
++
++    dummya_folder.join("dummya_module.py").write('FOOB = "bar"')
++    dummya_folder.join("__init__.py").write('print("initing dummya...")')
++
++    # change the env on the fly only for this load
++    settings_loader(settings, "dummya.dummya_module", env="PRODUCTION")
++
++    assert settings.exists("FOOB")
++    assert settings.FOOB == "bar"
++    assert (
++        settings.current_env == "DEVELOPMENT"
++    )  # does not affect the current env
++
++
++def test_load_using_settings_loader_with_multi_temporary_env(tmpdir):
++    settings = Dynaconf(environments=True)
++    dummyab_folder = tmpdir.mkdir("dummyab")
++
++    dummyab_folder.join("dummyab_module.py").write('FOOB = "bar"')
++    dummyab_folder.join("__init__.py").write('print("initing dummyab...")')
++
++    dummyab_folder.join("quiet_dummyab_module.py").write("DEBUG = False")
++    dummyab_folder.join("other_dummyab_module.py").write('FOOB = "zaz"')
++
++    # change the env on the fly only for this load
++    settings_loader(
++        settings, "dummyab.dummyab_module", env="PRODUCTION,quiet,OTHER"
++    )
++
++    assert settings.exists("FOOB")
++    assert settings.FOOB == "zaz"  # comes from other_dummyab_module.py
++    assert (
++        settings.current_env == "DEVELOPMENT"
++    )  # does not affect the current env
++    assert settings.DEBUG is False
++
++
++def test_load_using_settings_loader_with_set_env(tmpdir):
++    settings = Dynaconf(environments=True)
++    settings.setenv("PRODUCTION")
++    dummyb_folder = tmpdir.mkdir("dummyb")
++
++    dummyb_folder.join("dummyb_module.py").write('FOOB = "bar"')
++    dummyb_folder.join("__init__.py").write('print("initing dummyb...")')
++
++    settings_loader(settings, "dummyb.dummyb_module")
++
++    assert settings.exists("FOOB")
++    assert settings.FOOB == "bar"
++    assert settings.current_env == "PRODUCTION"
++
++
++def test_load_using_settings_loader_with_one_env_named_file_module_path(
++    tmpdir,
++):
++    settings = Dynaconf(environments=True)
++    settings.setenv("PRODUCTION")
++    dummyc_folder = tmpdir.mkdir("dummyc")
++
++    dummyc_folder.join("dummyc_module.py").write('FOOB = "bar"')
++    dummyc_folder.join("__init__.py").write('print("initing dummyc...")')
++
++    dummyc_folder.join("production_dummyc_module.py").write('BAZ = "zaz"')
++
++    settings_loader(settings, "dummyc.dummyc_module")
++
++    assert settings.exists("FOOB")
++    assert settings.FOOB == "bar"
++    assert settings.current_env == "PRODUCTION"
++    assert settings.BAZ == "zaz"
++
++
++def test_load_using_settings_loader_with_one_env_named_file_file_path(tmpdir):
++    settings = Dynaconf(environments=True)
++    settings.setenv("PRODUCTION")
++    dummyd_folder = tmpdir.mkdir("dummyd")
++
++    dummyd_folder.join("dummyd_module.py").write('FOOB = "bar"')
++    dummyd_folder.join("__init__.py").write('print("initing dummyd...")')
++
++    dummyd_folder.join("production_dummyd_module.py").write('BAZ = "zaz"')
++
++    settings_loader(settings, "dummyd/dummyd_module.py")
++
++    assert settings.exists("FOOB")
++    assert settings.FOOB == "bar"
++    assert settings.current_env == "PRODUCTION"
++    assert settings.BAZ == "zaz"
++
++
++def test_load_using_settings_loader_with_one_env_named_file_module_path_multi_env(
++    tmpdir,
++):
++    settings = Dynaconf(environments=True)
++    settings.setenv("PRODUCTION,special")
++    dummye_folder = tmpdir.mkdir("dummye")
++
++    dummye_folder.join("dummye_module.py").write('FOOB = "bar"')
++    dummye_folder.join("__init__.py").write('print("initing dummye...")')
++
++    dummye_folder.join("production_dummye_module.py").write('BAZ = "zaz"')
++    dummye_folder.join("special_dummye_module.py").write("DEBUG = False")
++
++    settings_loader(settings, "dummye.dummye_module")
++
++    assert settings.exists("FOOB")
++    assert settings.FOOB == "bar"
++    assert "PRODUCTION" in settings.current_env
++    assert settings.BAZ == "zaz"
++    assert settings.DEBUG is False  # comes from special_
++
++
++def test_load_using_settings_loader_with_one_env_named_file_file_path_multi_env(
++    tmpdir,
++):
++    settings = Dynaconf(environments=True)
++    settings.setenv("PRODUCTION,special")
++    dummyf_folder = tmpdir.mkdir("dummyf")
++
++    dummyf_folder.join("dummyf_module.py").write('FOOB = "bar"')
++    dummyf_folder.join("__init__.py").write('print("initing dummyf...")')
++
++    dummyf_folder.join("production_dummyf_module.py").write('BAZ = "zaz"')
++    dummyf_folder.join("special_dummyf_module.py").write("DEBUG = True")
++
++    settings_loader(settings, "dummyf/dummyf_module.py")
++
++    assert settings.exists("FOOB")
++    assert settings.FOOB == "bar"
++    assert "PRODUCTION" in settings.current_env
++    assert settings.BAZ == "zaz"
++    assert settings.DEBUG is True  # comes from special_

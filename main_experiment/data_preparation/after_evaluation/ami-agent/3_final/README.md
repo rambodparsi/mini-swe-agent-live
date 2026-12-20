@@ -4,8 +4,11 @@ Built by [`build_final_ami_results.py`](../../../build_final_ami_results.py) fro
 
 ```bash
 python main_experiment/data_preparation/build_final_ami_results.py \
-    main_experiment/data_preparation/after_evaluation/ami-agent/2_swe_patch_evaluator/ami_problem_tasks/<timestamp>
+    main_experiment/data_preparation/after_evaluation/ami-agent/2_swe_patch_evaluator/ami_problem_tasks/20261219-194651 \
+    main_experiment/data_preparation/after_evaluation/ami-agent/2_swe_patch_evaluator/ami_conan_timeouts/<timestamp>
 ```
+
+A later run replaces an earlier one for the tasks it contains.
 
 | File | Content |
 |---|---|
@@ -16,4 +19,4 @@ python main_experiment/data_preparation/build_final_ami_results.py \
 The 92 tasks whose patch normalization changes take their result from step 2. The other 208 keep their step 1 result.
 The script stops if the step 2 run lacks any of the 92 tasks.
 
-Results: pending step 2.
+Results: pending the conan rerun (preliminary 138/300 without it; see [`../../README.md`](../../README.md)).

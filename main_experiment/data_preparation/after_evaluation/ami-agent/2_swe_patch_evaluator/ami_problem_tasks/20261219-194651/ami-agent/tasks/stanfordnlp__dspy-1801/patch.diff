@@ -1,0 +1,128 @@
+diff --git a/dspy/adapters/image_utils.py b/dspy/adapters/image_utils.py
+index 5dee95b7..1e0bbb13 100644
+--- a/dspy/adapters/image_utils.py
++++ b/dspy/adapters/image_utils.py
+@@ -49,8 +49,10 @@ class Image(pydantic.BaseModel):
+         return cls(url=encode_image(PIL.Image.open(pil_image)))
+ 
+     def __repr__(self):
+-        len_base64 = len(self.url.split("base64,")[1])
+-        return f"Image(url = {self.url.split('base64,')[0]}base64,<IMAGE_BASE_64_ENCODED({str(len_base64)})>)"
++        if "base64," in self.url:
++            len_base64 = len(self.url.split("base64,")[1])
++            return f"Image(url = {self.url.split('base64,')[0]}base64,<IMAGE_BASE_64_ENCODED({str(len_base64)})>)"
++        return f"Image(url = {self.url})"
+ 
+ 
+ def is_url(string: str) -> bool:
+diff --git a/dspy/adapters/utils.py b/dspy/adapters/utils.py
+index f627f074..71b0e4c1 100644
+--- a/dspy/adapters/utils.py
++++ b/dspy/adapters/utils.py
+@@ -71,10 +71,34 @@ def format_field_value(field_info: FieldInfo, value: Any, assume_text=True) -> U
+             assert isinstance(image_value, str)
+             image_value = Image(url=image_value)
+         return {"type": "image_url", "image_url": image_value.model_dump()}
++    elif _value_contains_image(value):
++        return _format_value_with_images(value)
+     else:
+         return {"type": "text", "text": string_value}
+ 
+ 
++def _value_contains_image(value):
++    if isinstance(value, Image):
++        return True
++    if isinstance(value, (list, tuple)):
++        return any(_value_contains_image(item) for item in value)
++    if isinstance(value, dict):
++        return any(_value_contains_image(v) for v in value.values())
++    return False
++
++
++def _replace_images(obj, image_map):
++    if isinstance(obj, Image):
++        image_id = f"[image {len(image_map) + 1}]"
++        image_map[image_id] = obj
++        return image_id
++    if isinstance(obj, list):
++        return [_replace_images(item, image_map) for item in obj]
++    if isinstance(obj, dict):
++        return {k: _replace_images(v, image_map) for k, v in obj.items()}
++    return obj
++
++
+ def find_enum_member(enum, identifier):
+     """
+     Finds the enum member corresponding to the specified identifier, which may be the
+diff --git a/dspy/predict/predict.py b/dspy/predict/predict.py
+index 0eb5717e..bc46a910 100644
+--- a/dspy/predict/predict.py
++++ b/dspy/predict/predict.py
+@@ -10,6 +10,28 @@ from dspy.signatures.signature import ensure_signature
+ from dspy.utils.callback import with_callbacks
+ 
+ 
++def _serialize_field_value(value):
++    if isinstance(value, Image):
++        return value.model_dump()
++    elif isinstance(value, BaseModel):
++        return value.model_dump()
++    elif isinstance(value, list):
++        return [_serialize_field_value(item) for item in value]
++    elif isinstance(value, dict):
++        return {k: _serialize_field_value(v) for k, v in value.items()}
++    return value
++
++
++def _deserialize_field_value(value):
++    if isinstance(value, dict) and set(value.keys()) == {"url"} and isinstance(value.get("url"), str):
++        return Image(url=value["url"])
++    elif isinstance(value, list):
++        return [_deserialize_field_value(item) for item in value]
++    elif isinstance(value, dict):
++        return {k: _deserialize_field_value(v) for k, v in value.items()}
++    return value
++
++
+ class Predict(Module, Parameter):
+     def __init__(self, signature, callbacks=None, **config):
+         self.stage = random.randbytes(8).hex()
+@@ -33,21 +55,7 @@ class Predict(Module, Parameter):
+             demo = demo.copy()
+ 
+             for field in demo:
+-                # FIXME: Saving BaseModels as strings in examples doesn't matter because you never re-access as an object
+-                # It does matter for images
+-                if isinstance(demo[field], Image):
+-                    demo[field] = demo[field].model_dump()
+-                elif isinstance(demo[field], BaseModel):
+-                    demo[field] = demo[field].model_dump()
+-                # Handle lists of BaseModels
+-                elif isinstance(demo[field], list):
+-                    processed_list = []
+-                    for item in demo[field]:
+-                        if isinstance(item, BaseModel):
+-                            processed_list.append(item.model_dump())
+-                        else:
+-                            processed_list.append(item)
+-                    demo[field] = processed_list
++                demo[field] = _serialize_field_value(demo[field])
+ 
+             state["demos"].append(demo)
+ 
+@@ -69,14 +77,9 @@ class Predict(Module, Parameter):
+             if name not in excluded_keys:
+                 setattr(self, name, value)
+ 
+-        # FIXME: Images are getting special treatment, but all basemodels initialized from json should be converted back to objects
+         for demo in self.demos:
+             for field in demo:
+-                if isinstance(demo[field], dict) and "url" in demo[field]:
+-                    url = demo[field]["url"]
+-                    if not isinstance(url, str):
+-                        raise ValueError(f"Image URL must be a string, got {type(url)}")
+-                    demo[field] = Image(url=url)
++                demo[field] = _deserialize_field_value(demo[field])
+ 
+         self.signature = self.signature.load_state(state["signature"])
+ 

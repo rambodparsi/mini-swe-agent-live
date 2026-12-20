@@ -51,7 +51,9 @@ swe-patch-evaluator run swe-patch-evaluator/configs/ami_problem_tasks.yaml     #
 swe-patch-evaluator history main_experiment/data_preparation/after_evaluation/ami-agent/2_swe_patch_evaluator
 ```
 
-Options: `--tasks id1,id2` and `--workers N` override the config for one run. Long runs: start them in `tmux`.
+Tasks are started round-robin over repositories, so the tasks of one heavy repository (e.g. conan, whose tests run
+the whole suite twice) do not all run at once. Options: `--tasks id1,id2` and `--workers N` override the config for
+one run. Long runs: start them in `tmux`.
 
 Start a new config from [`config_example.yaml`](config_example.yaml); every field is explained there.
 
@@ -84,6 +86,7 @@ Each run writes a new folder `<output_dir>/<run_name>/<UTC timestamp>/`:
 | `no_tests_ran` | no test result in the log (collection or import error) |
 | `f2p_fail` | a FAIL_TO_PASS test failed or did not run |
 | `p2p_fail` | only PASS_TO_PASS tests failed |
+| `timeout` | the test command ran longer than `timeout_minutes` (pytest prints results only at the end) |
 | `error` | Docker or evaluator error (see `result.json`) |
 
 ## Cache and interruptions

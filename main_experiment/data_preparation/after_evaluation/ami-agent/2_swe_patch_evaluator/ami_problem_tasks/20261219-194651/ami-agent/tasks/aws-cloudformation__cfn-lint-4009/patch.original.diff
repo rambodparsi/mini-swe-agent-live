@@ -1,0 +1,363 @@
+diff --git a/src/cfnlint/template/transforms/_language_extensions.py b/src/cfnlint/template/transforms/_language_extensions.py
+index 94b98961f..947bfa04c 100644
+--- a/src/cfnlint/template/transforms/_language_extensions.py
++++ b/src/cfnlint/template/transforms/_language_extensions.py
+@@ -241,6 +241,8 @@ class _ForEachValue:
+                     return _ForEachValueRef(_hash, v)
+                 if k == "Fn::FindInMap":
+                     return _ForEachValueFnFindInMap(_hash, v)
++                if k == "Fn::If":
++                    return _ForEachValueFnIf(_hash, v)
+ 
+         raise _TypeError(f"Unsupported value {obj!r}", obj)
+ 
+@@ -414,6 +416,26 @@ class _ForEachValueFnFindInMap(_ForEachValue):
+         raise _ResolveError("Can't resolve Fn::FindInMap", self._obj)
+ 
+ 
++class _ForEachValueFnIf(_ForEachValue):
++    def __init__(self, _hash: str, obj: Any) -> None:
++        super().__init__(_hash)
++        if not isinstance(obj, (list)):
++            raise _TypeError("Fn::If should be a list of 3 elements", obj)
++
++        if len(obj) != 3:
++            raise _TypeError("Fn::If should be a list of 3 elements", obj)
++        self._condition = _ForEachValue.create(obj[0])
++        self._obj = obj
++
++    def value(
++        self,
++        cfn: Any,
++        params: Mapping[str, Any] | None = None,
++        only_params: bool = False,
++    ) -> Any:
++        raise _ResolveError("Can't resolve Fn::If", self._obj)
++
++
+ class _ForEachValueRef(_ForEachValue):
+     def __init__(self, _hash: str, obj: Any) -> None:
+         super().__init__(_hash)
+diff --git a/test/unit/module/template/transforms/test_language_extensions.py b/test/unit/module/template/transforms/test_language_extensions.py
+index fabfb5279..43b72f767 100644
+--- a/test/unit/module/template/transforms/test_language_extensions.py
++++ b/test/unit/module/template/transforms/test_language_extensions.py
+@@ -86,6 +86,26 @@ class TestForEachCollection(TestCase):
+         )
+ 
+ 
++class TestFnIf(TestCase):
++    def setUp(self) -> None:
++        self.template_obj = convert_dict({})
++        self.cfn = Template(
++            filename="", template=self.template_obj, regions=["us-west-2"]
++        )
++
++    def test_fn_if(self):
++        fe = _ForEachValue.create({"Fn::If": ["Name", "Foo", "Bar"]})
++        with self.assertRaises(_ResolveError):
++            fe.value(self.cfn)
++
++    def test_bad_if(self):
++        with self.assertRaises(_TypeError):
++            _ForEachValue.create({"Fn::If": {}})
++
++        with self.assertRaises(_TypeError):
++            _ForEachValue.create({"Fn::If": ["Name"]})
++
++
+ class TestRef(TestCase):
+     def setUp(self) -> None:
+         self.template_obj = convert_dict(
+@@ -386,7 +406,6 @@ class TestFindInMap(TestCase):
+             fe.value(self.cfn)
+ 
+     def test_account_id(self):
+-
+         cfnlint.template.transforms._language_extensions._ACCOUNT_ID = None
+ 
+         with mock.patch(
+@@ -715,6 +734,30 @@ class TestTransform(TestCase):
+             [{"Key": "Foo", "Value": {"Fn::FindInMap": ["Bucket", "Tags", "Key"]}}],
+         )
+ 
++    def test_getatt_not_a_list(self):
++        template_obj = deepcopy(self.template_obj)
++        nested_set(
++            template_obj,
++            [
++                "Outputs",
++                "Fn::ForEach::BucketOutputs",
++                2,
++                "Fn::ForEach::Attribute",
++                2,
++                "S3Bucket${Identifier}${Property}",
++                "Value",
++            ],
++            {"Fn::GetAtt": {"Fn::FindInMap": ["Bucket", "Outputs", "Attributes"]}},
++        )
++        cfn = Template(filename="", template=template_obj, regions=["us-east-1"])
++
++        matches, template = language_extension(cfn)
++        self.assertListEqual(matches, [])
++        self.assertDictEqual(
++            template["Outputs"]["S3BucketAArn"]["Value"],
++            {"Fn::GetAtt": {"Fn::FindInMap": ["Bucket", "Outputs", "Attributes"]}},
++        )
++
+ 
+ class TestTransformValues(TestCase):
+     def setUp(self) -> None:
+@@ -994,7 +1037,6 @@ class TestTransformValueAccountId(TestCase):
+ 
+ class TestTransformValueEmptyList(TestCase):
+     def setUp(self) -> None:
+-
+         cfnlint.template.transforms._language_extensions._ACCOUNT_ID = None
+ 
+         self.template_obj = convert_dict(
+@@ -1178,3 +1220,244 @@ class TestTransformValueOneEmpty(TestCase):
+                 self.result,
+                 template,
+             )
++
++
++class TestTransformValueIsStringInMap(TestCase):
++    def setUp(self) -> None:
++        self.template_obj = convert_dict(
++            {
++                "Transform": ["AWS::LanguageExtensions"],
++                "Mappings": {
++                    "EngineMap": {
++                        "8.0.mysql-aurora.3.07.0": {
++                            "Engine": "aurora-mysql",
++                            "EngineVersion": "8.0.mysql_aurora.3.07.0",
++                        },
++                        "aurora-postgresql-15.10": {
++                            "Engine": "aurora-postgresql",
++                            "EngineVersion": "15.10",
++                        },
++                    }
++                },
++                "Resources": {
++                    "DBCluster": {
++                        "Type": "AWS::RDS::DBCluster",
++                        "Properties": {
++                            "Engine": {
++                                "Fn::FindInMap": [
++                                    "EngineMap",
++                                    {"Ref": "Engine"},
++                                    "Engine",
++                                ]
++                            },
++                            "EngineVersion": {
++                                "Fn::FindInMap": [
++                                    "EngineMap",
++                                    {"Ref": "Engine"},
++                                    "EngineVersion",
++                                ]
++                            },
++                        },
++                    }
++                },
++            }
++        )
++
++        self.result = {
++            "Mappings": {
++                "EngineMap": {
++                    "8.0.mysql-aurora.3.07.0": {
++                        "Engine": "aurora-mysql",
++                        "EngineVersion": "8.0.mysql_aurora.3.07.0",
++                    },
++                    "aurora-postgresql-15.10": {
++                        "Engine": "aurora-postgresql",
++                        "EngineVersion": "15.10",
++                    },
++                }
++            },
++            "Resources": {
++                "DBCluster": {
++                    "Type": "AWS::RDS::DBCluster",
++                    "Properties": {
++                        "Engine": "aurora-postgresql",
++                        "EngineVersion": "15.10",
++                    },
++                }
++            },
++            "Transform": ["AWS::LanguageExtensions"],
++        }
++
++    def test_transform(self):
++        self.maxDiff = None
++        with mock.patch(
++            "cfnlint.template.transforms._language_extensions._ACCOUNT_ID", None
++        ):
++            cfn = Template(
++                filename="", template=self.template_obj, regions=["us-east-1"]
++            )
++            matches, template = language_extension(cfn)
++            self.assertListEqual(matches, [])
++            self.assertDictEqual(
++                template,
++                self.result,
++                template,
++            )
++
++
++class TestTransformFnIfWithFunctionCondition(TestCase):
++    """Test that Fn::If with a function in the condition position is not resolved"""
++
++    def setUp(self) -> None:
++        self.template_obj = convert_dict(
++            {
++                "Transform": ["AWS::LanguageExtensions"],
++                "Conditions": {
++                    "Fn::ForEach::CondLoop": [
++                        "Identifier",
++                        ["1"],
++                        {
++                            "Condition${Identifier}": {
++                                "Fn::Not": [{"Fn::Equals": ["-", "-"]}]
++                            }
++                        },
++                    ]
++                },
++                "Resources": {
++                    "Fn::ForEach::ResLoop": [
++                        "Identifier",
++                        ["1"],
++                        {
++                            "Resource${Identifier}": {
++                                "Type": "AWS::SSM::Parameter",
++                                "Properties": {
++                                    "Type": "String",
++                                    "Value": {
++                                        "Fn::If": [
++                                            {"Fn::Sub": "Condition${Identifier}"},
++                                            1,
++                                            2,
++                                        ]
++                                    },
++                                },
++                            }
++                        },
++                    ]
++                },
++            }
++        )
++
++    def test_transform(self):
++        with mock.patch(
++            "cfnlint.template.transforms._language_extensions._ACCOUNT_ID", None
++        ):
++            cfn = Template(
++                filename="", template=self.template_obj, regions=["us-east-1"]
++            )
++            matches, template = language_extension(cfn)
++            self.assertListEqual(matches, [])
++            # The Fn::Sub in the condition position should NOT be resolved
++            fn_if = template["Resources"]["Resource1"]["Properties"]["Value"]["Fn::If"]
++            self.assertIsInstance(fn_if[0], dict)
++            self.assertIn("Fn::Sub", fn_if[0])
++            # But the true/false branches should still be walked
++            self.assertEqual(fn_if[1], 1)
++            self.assertEqual(fn_if[2], 2)
++
++
++class TestTransformFnIfWithStringCondition(TestCase):
++    """Test Fn::If with a string condition name is resolved"""
++
++    def setUp(self) -> None:
++        self.template_obj = convert_dict(
++            {
++                "Transform": ["AWS::LanguageExtensions"],
++                "Conditions": {
++                    "Fn::ForEach::CondLoop": [
++                        "Identifier",
++                        ["1"],
++                        {
++                            "Condition${Identifier}": {
++                                "Fn::Not": [{"Fn::Equals": ["-", "-"]}]
++                            }
++                        },
++                    ]
++                },
++                "Resources": {
++                    "Fn::ForEach::ResLoop": [
++                        "Identifier",
++                        ["1"],
++                        {
++                            "Resource${Identifier}": {
++                                "Type": "AWS::SSM::Parameter",
++                                "Properties": {
++                                    "Type": "String",
++                                    "Value": {
++                                        "Fn::If": [
++                                            "Condition${Identifier}",
++                                            1,
++                                            2,
++                                        ]
++                                    },
++                                },
++                            }
++                        },
++                    ]
++                },
++            }
++        )
++
++    def test_transform(self):
++        with mock.patch(
++            "cfnlint.template.transforms._language_extensions._ACCOUNT_ID", None
++        ):
++            cfn = Template(
++                filename="", template=self.template_obj, regions=["us-east-1"]
++            )
++            matches, template = language_extension(cfn)
++            self.assertListEqual(matches, [])
++            fn_if = template["Resources"]["Resource1"]["Properties"]["Value"]["Fn::If"]
++            # String condition name should NOT be resolved — CloudFormation
++            # does not support variable substitution in Fn::If condition names
++            self.assertEqual(fn_if[0], "Condition${Identifier}")
++            self.assertEqual(fn_if[1], 1)
++            self.assertEqual(fn_if[2], 2)
++
++
++class TestTransformSubWithUnderscoreVariable(TestCase):
++    def setUp(self) -> None:
++        self.template_obj = convert_dict(
++            {
++                "Transforms": ["AWS::LanguageExtensions"],
++                "Resources": {
++                    "Bucket": {
++                        "Type": "AWS::S3::Bucket",
++                        "Properties": {
++                            "BucketName": {
++                                "Fn::Sub": [
++                                    "${Bucket_Arn}/*",
++                                    {
++                                        "Bucket_Arn": {
++                                            "Fn::GetAtt": [
++                                                "Bucket",
++                                                "Arn",
++                                            ]
++                                        }
++                                    },
++                                ]
++                            },
++                        },
++                    },
++                },
++            }
++        )
++        return super().setUp()
++
++    def test_transform(self):
++        cfn = Template(filename="", template=self.template_obj, regions=["us-east-1"])
++        matches, template = language_extension(cfn)
++        self.assertListEqual(matches, [])
++        bucket_name = template["Resources"]["Bucket"]["Properties"]["BucketName"]
++        self.assertIn("Fn::Sub", bucket_name)
++        self.assertEqual(bucket_name["Fn::Sub"][0], "${Bucket_Arn}/*")
++        self.assertIn("Bucket_Arn", bucket_name["Fn::Sub"][1])

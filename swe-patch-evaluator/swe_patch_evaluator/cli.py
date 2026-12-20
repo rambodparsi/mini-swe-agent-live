@@ -42,7 +42,16 @@ def prepare(cfg, dataset: dict, task_ids: list[str], d: Path) -> tuple[list[Job]
                          "dropped_test_files": ";".join(info["dropped_test_files"]),
                          "original_sha": sha(original), "normalized_sha": sha(patch)})
             jobs.append(Job(sub.name, dataset[tid], patch, task_dir))
-    return jobs, rows
+    return interleave(jobs), rows
+
+
+def interleave(jobs: list[Job]) -> list[Job]:
+    """Round-robin over repositories, so tasks of one heavy repository do not all run at the same time."""
+    by_repo: dict[str, list[Job]] = {}
+    for j in jobs:
+        by_repo.setdefault(j.instance["repo"], []).append(j)
+    queues = sorted(by_repo.values(), key=len, reverse=True)
+    return [q[i] for i in range(max(map(len, queues), default=0)) for q in queues if i < len(q)]
 
 
 @app.command()

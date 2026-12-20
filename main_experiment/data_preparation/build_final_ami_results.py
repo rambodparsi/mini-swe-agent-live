@@ -1,9 +1,11 @@
 """Final ami-agent results on our server: tasks whose patch normalization changes take the result of the
-swe-patch-evaluator run; all other tasks keep the result of the first server run (same patch, same evaluation).
+swe-patch-evaluator runs; all other tasks keep the result of the first server run (same patch, same evaluation).
+With several runs, a later run replaces an earlier one for the tasks it contains (e.g. a rerun of timed-out tasks).
 Writes after_evaluation/ami-agent/3_final/{results.json, outcomes.csv, summary.json}.
 
     python main_experiment/data_preparation/build_final_ami_results.py \
-        main_experiment/data_preparation/after_evaluation/ami-agent/2_swe_patch_evaluator/ami_problem_tasks/<timestamp>
+        main_experiment/data_preparation/after_evaluation/ami-agent/2_swe_patch_evaluator/ami_problem_tasks/<timestamp> \
+        main_experiment/data_preparation/after_evaluation/ami-agent/2_swe_patch_evaluator/ami_conan_timeouts/<timestamp>
 """
 import csv
 import json
@@ -18,9 +20,11 @@ def read_csv(path: Path) -> list[dict]:
     return list(csv.DictReader(path.open()))
 
 
-def main(run: Path):
+def main(runs: list[Path]):
     first = {r["instance_id"]: r for r in read_csv(HERE / "1_first_server_run" / "outcomes.csv")}
-    rerun = {r["instance_id"]: r for r in read_csv(run / "ami-agent" / "outcomes.csv")}
+    rerun = {}
+    for run in runs:
+        rerun |= {r["instance_id"]: r | {"run": run.name} for r in read_csv(run / "ami-agent" / "outcomes.csv")}
     changed = {t for t, r in first.items() if r["normalization"] != "none"}
     missing = changed - set(rerun)
     assert not missing, f"the evaluator run lacks {len(missing)} changed tasks: {sorted(missing)[:5]}"
@@ -31,8 +35,9 @@ def main(run: Path):
         f = first[t]
         if t in changed:
             r = rerun[t]
-            rows.append({"instance_id": t, "source": "swe_patch_evaluator", "normalization": f["normalization"],
-                         "resolved": r["resolved"] == "True", "reason": r["reason"],
+            rows.append({"instance_id": t, "source": f"swe_patch_evaluator {r['run']}", "normalization": f["normalization"],
+                         "resolved": r["resolved"] == "True",
+                         "reason": "timeout" if r["timed_out"] == "True" and r["resolved"] != "True" else r["reason"],
                          "first_run_resolved": f["server_resolved"] == "True",
                          "leaderboard_resolved": f["leaderboard_resolved"] == "True"})
         else:
@@ -57,7 +62,8 @@ def main(run: Path):
     gold = {t for t, f in first.items() if f["gold_passes"] == "True"}
     ch = [r for r in rows if r["instance_id"] in changed]
     summary = {
-        "evaluator_run": str(run),
+        "evaluator_runs": [str(r) for r in runs],
+        "timeouts": [r["instance_id"] for r in ch if r["reason"] == "timeout"],
         "resolved": len(results["success_ids"]),
         "resolved_where_gold_passes": len(set(results["success_ids"]) & gold),
         "first_server_run_resolved": sum(r["first_run_resolved"] for r in rows),
@@ -74,4 +80,4 @@ def main(run: Path):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    main([Path(a).resolve() for a in sys.argv[1:]])

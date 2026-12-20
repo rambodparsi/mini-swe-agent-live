@@ -124,7 +124,39 @@ Checked before running: the evaluator's parser and grading reproduce step 1's `s
 - **Dropped test files:** the 3 patches whose test-file changes were dropped give the same result as in step 1.
 - **Run time:** conan-17366 alone took 48 minutes of the 49.
 
-**Problem tasks (112): pending.**
+**Problem tasks (2026-12-19, 112 tasks, 8 workers, 4 h 23 min):**
+[run folder](ami-agent/2_swe_patch_evaluator/ami_problem_tasks/20261219-194651/summary.md). 52/112 resolved (46 in
+step 1); 10 pilot tasks were reused from the cache.
+
+| Group | Tasks | Resolved in step 1 | Resolved now | Resolved on the leaderboard |
+|---|---|---|---|---|
+| repaired (incl. trimesh-2363, also test files dropped) | 38 | 0 | **16** | 25 |
+| test files dropped | 54 | 36 | **26** (4 timeouts pending) | 48 |
+| controls (unchanged) | 20 | 10 | 10, all identical to step 1 | 10 |
+
+- **Controls:** all 20 give the same result as step 1.
+- **Repaired patches:** all 38 now apply. 16 are resolved; the other 22 fail on the benchmark's tests with the patch
+  applied, as they would have on the leaderboard's machine (9 of them were resolved there).
+- **Dropped test files reveal tests that ami-agent overwrote.** In 47 of the 55 patches that change the benchmark's
+  test files, ami-agent adds tests with exactly the names of the task's FAIL_TO_PASS tests. Its prompt contained those
+  names. With `git apply --reject`, ami-agent's versions land on top of the benchmark's tests, so the evaluator partly
+  graded ami-agent's own tests. With the test-file changes dropped, the benchmark's own tests run.
+  - Of the 35 such tasks resolved in step 1, 24 still pass the benchmark's tests.
+  - **8 now fail:** dynaconf-1249, flexget-4244, fonttools-3682, ipython-14798, pvlib-2286, pvlib-2291, pybamm-4865,
+    sphinx-13127. The failures are real: for example, the benchmark's test raises `ImportError` on dynaconf-1249 and
+    `TypeError` on pvlib-2286, because ami-agent's fix has a different interface from the one the tests expect.
+    sphinx-13127 also has one rejected hunk in a non-Python template, which does not affect the failing tests.
+  - The other 3 are among the conan timeouts below.
+  - conan-18037 was not resolved in step 1 and is resolved now.
+- **8 conan tasks timed out** (17092, 17102, 17123, 17382, 17408, 17517, 17520, 17917). conan's `test_cmds` run the
+  whole suite twice, the task list was sorted, so all conan tasks ran at the same time, and after 150 min the first
+  pass was about 55% done. pytest prints results only at the end, so these tasks have no result yet.
+  - Step 1 (4 workers) finished them.
+  - The evaluator now reports `timeout` as its own reason and starts tasks round-robin over repositories.
+  - They are rerun with `configs/ami_conan_timeouts.yaml` (4 workers, 300 min). A longer limit only lets slow runs
+    finish; it does not change how a finished run is graded.
+
+**Conan rerun: pending.**
 
 ## Step 3: final ami-agent results
 
@@ -133,12 +165,13 @@ result from step 1, since their patch is the same and the evaluation is the same
 [`../build_final_ami_results.py`](../build_final_ami_results.py) builds `3_final/results.json` (official format),
 `outcomes.csv` and `summary.json` from the step 2 run folder.
 
-**Results: pending** step 2.
+**Preliminary result (without the 8 conan timeouts): 138/300**, against 132 in step 1 and 189 on the leaderboard.
+3 of the 8 timed-out tasks were resolved in step 1, so after the rerun the final count lies between 138 and 146.
 
 | | Leaderboard | Step 1 (our server) | Final (our server, normalized) |
 |---|---|---|---|
-| resolved / 300 | 189 | 132 | pending |
-| resolved / 274 (gold passes) | 174 | 132 | pending |
+| resolved / 300 | 189 | 132 | 138 + conan rerun (0 to 8) |
+| resolved / 274 (gold passes) | 174 | 132 | 138 + conan rerun (0 to 8) |
 
 The ami-agent prompt contained the failing-test names for almost every task and the issue's hints for about two
 thirds of them; mini-SWE-agent got neither. Re-evaluation does not change that difference.

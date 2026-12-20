@@ -38,10 +38,12 @@ def grade(status: dict[str, str], f2p: list[str], p2p: list[str]) -> dict:
     return report
 
 
-def reason(report: dict, status: dict, pred_apply: str, test_apply: str) -> str:
+def reason(report: dict, status: dict, pred_apply: str, test_apply: str, timed_out: bool = False) -> str:
     """Why a task ended as it did. pred_apply/test_apply: ok, rejected_hunks, corrupt or failed."""
     if report["resolved"]:
         return "resolved"
+    if timed_out:
+        return "timeout"
     if pred_apply == "corrupt":
         return "patch_corrupt"
     if pred_apply != "ok":

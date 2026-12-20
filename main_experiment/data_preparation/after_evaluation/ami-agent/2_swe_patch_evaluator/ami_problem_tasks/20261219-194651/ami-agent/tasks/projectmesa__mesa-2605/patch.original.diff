@@ -1,0 +1,126 @@
+diff --git a/mesa/datacollection.py b/mesa/datacollection.py
+index 309d56d8..92d5ecb7 100644
+--- a/mesa/datacollection.py
++++ b/mesa/datacollection.py
+@@ -117,6 +117,9 @@ class DataCollector:
+         self._agenttype_records = {}
+         self.tables = {}
+ 
++        # add the signal of the validation of model reporter
++        self._validated = False
++
+         if model_reporters is not None:
+             for name, reporter in model_reporters.items():
+                 self._new_model_reporter(name, reporter)
+@@ -134,6 +137,28 @@ class DataCollector:
+             for name, columns in tables.items():
+                 self._new_table(name, columns)
+ 
++    def _validate_model_reporter(self, name, reporter, model):
++        """Validate model reporter and handle validation results."""
++        self._validated = True
++        if isinstance(reporter, types.LambdaType):
++            try:
++                reporter(model)
++            except Exception as e:
++                raise RuntimeError(
++                    f"Lambda reporter '{name}' failed validation: {e!s}\n"
++                    f"Example: lambda m: len(m.agents)"
++                ) from e
++        if isinstance(reporter, str):
++            if not hasattr(model, reporter):
++                raise AttributeError(
++                    f"Model reporter '{name}' references non-existent attribute '{reporter}'\n"
++                )
++        if isinstance(reporter, list) and (not reporter or not callable(reporter[0])):
++            raise ValueError(
++                f"Invalid function list format for reporter '{name}'\n"
++                f"Expected: [function, [param1, param2]], got: {reporter}"
++            )
++
+     def _new_model_reporter(self, name, reporter):
+         """Add a new model-level reporter to collect.
+ 
+@@ -262,6 +287,10 @@ class DataCollector:
+     def collect(self, model):
+         """Collect all the data for the given model object."""
+         if self.model_reporters:
++            if not self._validated:
++                for name, reporter in self.model_reporters.items():
++                    self._validate_model_reporter(name, reporter, model)
++
+             for var, reporter in self.model_reporters.items():
+                 # Check if lambda or partial function
+                 if isinstance(reporter, types.LambdaType | partial):
+diff --git a/tests/test_datacollector.py b/tests/test_datacollector.py
+index 0b5153d3..7f7de853 100644
+--- a/tests/test_datacollector.py
++++ b/tests/test_datacollector.py
+@@ -352,5 +352,67 @@ class TestDataCollectorWithAgentTypes(unittest.TestCase):
+         self.assertTrue(super_data.equals(agent_data))
+ 
+ 
++class MockModelForErrors(Model):
++    """Test model for error handling."""
++
++    def __init__(self):
++        """Initialize the test model for error handling."""
++        super().__init__()
++        self.num_agents = 10
++        self.valid_attribute = "test"
++
++    def valid_method(self):
++        """Valid method for testing."""
++        return self.num_agents
++
++
++def helper_function(model, param1):
++    """Test function with parameters."""
++    return model.num_agents * param1
++
++
++class TestDataCollectorErrorHandling(unittest.TestCase):
++    """Test error handling in DataCollector."""
++
++    def setUp(self):
++        """Set up test cases."""
++        self.model = MockModelForErrors()
++
++    def test_lambda_error(self):
++        """Test error when lambda tries to access non-existent attribute."""
++        dc_lambda = DataCollector(
++            model_reporters={"bad_lambda": lambda m: m.nonexistent_attr}
++        )
++        with self.assertRaises(RuntimeError):
++            dc_lambda.collect(self.model)
++
++    def test_method_error(self):
++        """Test error when accessing non-existent method."""
++
++        def bad_method(model):
++            raise RuntimeError("This method is not valid.")
++
++        dc_method = DataCollector(model_reporters={"test": bad_method})
++
++        with self.assertRaises(RuntimeError):
++            dc_method.collect(self.model)
++
++    def test_attribute_error(self):
++        """Test error when accessing non-existent attribute."""
++        dc_attribute = DataCollector(
++            model_reporters={"bad_attribute": "nonexistent_attribute"}
++        )
++        with self.assertRaises(Exception):
++            dc_attribute.collect(self.model)
++
++    def test_function_error(self):
++        """Test error when function list is not callable."""
++        dc_function = DataCollector(
++            model_reporters={"bad_function": ["not_callable", [1, 2]]}
++        )
++        with self.assertRaises(ValueError):
++            dc_function.collect(self.model)
++
++
+ if __name__ == "__main__":
+     unittest.main()

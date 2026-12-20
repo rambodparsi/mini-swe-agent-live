@@ -1,0 +1,62 @@
+diff --git a/conan/tools/cmake/cmakedeps/templates/target_configuration.py b/conan/tools/cmake/cmakedeps/templates/target_configuration.py
+index 747b2bf01..f2b9c25f2 100644
+--- a/conan/tools/cmake/cmakedeps/templates/target_configuration.py
++++ b/conan/tools/cmake/cmakedeps/templates/target_configuration.py
+@@ -29,6 +29,11 @@ class TargetConfigurationTemplate(CMakeDepsFileTemplate):
+         is_win = self.conanfile.settings.get_safe("os") == "Windows"
+         auto_link = self.cmakedeps.get_property("cmake_set_interface_link_directories",
+                                                 self.conanfile, check_type=bool)
++        if auto_link:
++            out = self.cmakedeps._conanfile.output # noqa
++            out.warning("CMakeDeps: cmake_set_interface_link_directories is legacy, not necessary",
++                        warn_tag="deprecated")
++
+         return {"pkg_name": self.pkg_name,
+                 "root_target_name": self.root_target_name,
+                 "config_suffix": self.config_suffix,
+diff --git a/conan/tools/cmake/cmakedeps2/target_configuration.py b/conan/tools/cmake/cmakedeps2/target_configuration.py
+index 9af4ea614..83898a001 100644
+--- a/conan/tools/cmake/cmakedeps2/target_configuration.py
++++ b/conan/tools/cmake/cmakedeps2/target_configuration.py
+@@ -20,6 +20,13 @@ class TargetConfigurationTemplate2:
+         self._require = require
+ 
+     def content(self):
++        auto_link = self._cmakedeps.get_property("cmake_set_interface_link_directories",
++                                                  self._conanfile, check_type=bool)
++        if auto_link:
++            out = self._cmakedeps._conanfile.output   # noqa
++            out.warning("CMakeConfigDeps: cmake_set_interface_link_directories deprecated and "
++                        "invalid. The package 'package_info()' must correctly define the (CPS) "
++                        "information", warn_tag="deprecated")
+         t = Template(self._template, trim_blocks=True, lstrip_blocks=True,
+                      undefined=jinja2.StrictUndefined)
+         return t.render(self._context)
+diff --git a/test/integration/toolchains/cmake/cmakedeps2/test_cmakedeps.py b/test/integration/toolchains/cmake/cmakedeps2/test_cmakedeps.py
+index 76f0aee4b..e54bb2a61 100644
+--- a/test/integration/toolchains/cmake/cmakedeps2/test_cmakedeps.py
++++ b/test/integration/toolchains/cmake/cmakedeps2/test_cmakedeps.py
+@@ -178,3 +178,23 @@ def test_system_wrappers():
+     cmake = c.load("lib-Targets-release.cmake")
+     assert "add_library(lib::lib INTERFACE IMPORTED)" in cmake
+     assert "target_link_libraries(lib::lib INTERFACE my_system_cool_lib)" in cmake
++
++
++def test_autolink_pragma():
++    """https://github.com/conan-io/conan/issues/10837"""
++    c = TestClient()
++    conanfile = textwrap.dedent("""
++        from conan import ConanFile
++        class Pkg(ConanFile):
++            def package_info(self):
++                self.cpp_info.set_property("cmake_set_interface_link_directories", True)
++        """)
++    c.save({"conanfile.py": conanfile,
++            "test_package/conanfile.py": GenConanfile().with_test("pass")
++                                                       .with_settings("build_type")
++                                                       .with_generator("CMakeDeps")})
++    c.run("create . --name=pkg --version=0.1")
++    assert "CMakeDeps: cmake_set_interface_link_directories is legacy, not necessary" in c.out
++    c.run("create . --name=pkg --version=0.1 -c tools.cmake.cmakedeps:new=will_break_next")
++    assert "CMakeConfigDeps: cmake_set_interface_link_directories deprecated and invalid. " \
++           "The package 'package_info()' must correctly define the (CPS) information" in c.out
