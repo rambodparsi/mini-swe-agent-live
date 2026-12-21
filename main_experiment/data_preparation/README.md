@@ -9,7 +9,7 @@ SWE-bench-Live **lite** (dataset revision `babb27e`), and one evaluation of all 
 |---|---|---|---|
 | gold patch | the dataset's reference fix, no agent | our server | 274/300 |
 | mini-SWE-agent | this repository's agent, `openai/gpt-6.1-sol`, one attempt per task, no network in the container | our server | 123/300 (122/274 where gold passes) |
-| ami-agent | ami-agent v0.7.0, Claude Opus 4.6, leaderboard submission | the submitter's machine | 189/300 as reported |
+| ami-agent | ami-agent v0.7.0, Claude Opus 4.6, leaderboard submission | the submitter's machine; re-evaluated on our server | 189/300 as reported; **145/300 on our server** (final, see `after_evaluation/`) |
 
 Gold and mini-SWE-agent were evaluated in the same run on our server, and their files are clean. The gold patch fails
 on our server for 26 tasks (e.g. tests that need the internet); no agent can resolve those there.

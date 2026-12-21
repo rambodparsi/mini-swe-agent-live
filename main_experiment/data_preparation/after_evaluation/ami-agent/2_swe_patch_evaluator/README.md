@@ -13,7 +13,7 @@ Run folders of the [`swe-patch-evaluator`](../../../../../swe-patch-evaluator/RE
 |---|---|---|---|
 | `ami_pilot/20261219-184556` | 10 | 6 | controls identical to step 1 |
 | `ami_problem_tasks/20261219-194651` | 112 | 52 | controls identical to step 1; 8 conan timeouts |
-| `ami_conan_timeouts/…` | 8 | pending | |
+| `ami_conan_timeouts/20261220-020210` | 8 | 7 | 4 newly resolved, 3 as in step 1 |
 
 From the repository root:
 

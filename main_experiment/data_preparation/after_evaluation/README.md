@@ -131,7 +131,7 @@ step 1); 10 pilot tasks were reused from the cache.
 | Group | Tasks | Resolved in step 1 | Resolved now | Resolved on the leaderboard |
 |---|---|---|---|---|
 | repaired (incl. trimesh-2363, also test files dropped) | 38 | 0 | **16** | 25 |
-| test files dropped | 54 | 36 | **26** (4 timeouts pending) | 48 |
+| test files dropped | 54 | 36 | **26** (+ 4 timeouts, see the conan rerun) | 48 |
 | controls (unchanged) | 20 | 10 | 10, all identical to step 1 | 10 |
 
 - **Controls:** all 20 give the same result as step 1.
@@ -156,7 +156,15 @@ step 1); 10 pilot tasks were reused from the cache.
   - They are rerun with `configs/ami_conan_timeouts.yaml` (4 workers, 300 min). A longer limit only lets slow runs
     finish; it does not change how a finished run is graded.
 
-**Conan rerun: pending.**
+**Conan rerun (2026-12-20, 8 tasks, 4 workers, 300-min limit, 5 h 25 min):**
+[run folder](ami-agent/2_swe_patch_evaluator/ami_conan_timeouts/20261220-020210/summary.md).
+- All 8 tasks finished; 7 are resolved (17102, 17123, 17382, 17408, 17517, 17520, 17917) and 17092 fails a
+  FAIL_TO_PASS test.
+- 4 of the resolved tasks were not resolved in step 1: 17123, 17382 and 17517 are repaired patches, and 17102 had
+  its test files dropped.
+- The 3 tasks resolved in step 1 (17408, 17520, 17917) are still resolved, with the benchmark's own tests.
+- Each task took 113–198 min. 17408 and 17520 needed more than 150 min with 4 conan tasks at once; in step 1 they
+  finished within 150 min next to lighter tasks.
 
 ## Step 3: final ami-agent results
 
@@ -165,13 +173,33 @@ result from step 1, since their patch is the same and the evaluation is the same
 [`../build_final_ami_results.py`](../build_final_ami_results.py) builds `3_final/results.json` (official format),
 `outcomes.csv` and `summary.json` from the step 2 run folder.
 
-**Preliminary result (without the 8 conan timeouts): 138/300**, against 132 in step 1 and 189 on the leaderboard.
-3 of the 8 timed-out tasks were resolved in step 1, so after the rerun the final count lies between 138 and 146.
+**Final result: 145/300 resolved** ([`3_final/results.json`](ami-agent/3_final/results.json), built from the
+`ami_problem_tasks` run and the conan rerun). Every resolved task is one where the gold patch passes on our server.
 
 | | Leaderboard | Step 1 (our server) | Final (our server, normalized) |
 |---|---|---|---|
-| resolved / 300 | 189 | 132 | 138 + conan rerun (0 to 8) |
-| resolved / 274 (gold passes) | 174 | 132 | 138 + conan rerun (0 to 8) |
+| resolved / 300 | 189 | 132 | **145** |
+| resolved / 274 (gold passes) | 174 | 132 | **145** |
+
+| Group | Tasks | Leaderboard | Step 1 | Final |
+|---|---|---|---|---|
+| repaired | 38 | 25 | 0 | 19 |
+| test files dropped (not repaired) | 54 | 48 | 36 | 30 |
+| unchanged | 208 | 116 | 96 | 96 |
+
+**From step 1 to final:**
+- +21 tasks: 19 repaired patches that now apply, plus conan-18037 and conan-17102, which had their test files
+  dropped.
+- −8 tasks: those whose resolution came from ami-agent's own versions of the FAIL_TO_PASS tests.
+
+**Final against the leaderboard:**
+- 141 tasks are resolved in both.
+- 4 are resolved only here.
+- 48 are resolved only on the leaderboard:
+  - 15 are tasks whose gold patch fails on our server (environment);
+  - 8 are the tests ami-agent overwrote;
+  - falcon-2419 has an empty patch;
+  - the rest fail on the benchmark's tests on our server.
 
 The ami-agent prompt contained the failing-test names for almost every task and the issue's hints for about two
 thirds of them; mini-SWE-agent got neither. Re-evaluation does not change that difference.
