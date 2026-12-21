@@ -1,0 +1,48 @@
+# Sample pool
+
+The pool for sampling patch pairs: one CSV per patch class from [part 3](../../3_patches/README.md), covering the
+274 gold-passing tasks and their three pairs (gold × mini, gold × ami, mini × ami).
+
+```bash
+python main_experiment/task_agent_sampling/4_samples/sample_pool/build_sample_pool.py      # from the repository root
+```
+
+It reads `3_patches/tables/pairs.csv`, so rerun it whenever part 3 changes.
+
+## Files
+
+| File | Class | Tasks | Pairs | Differential tests |
+|---|---|---|---|---|
+| [`exact.csv`](exact.csv) | exact | 12 | 12 | no: same code |
+| [`type1.csv`](type1.csv) | Type-1 | 54 | 60 | no: same code without comments and layout |
+| [`same_change_other_place.csv`](same_change_other_place.csv) | same change, other place | 4 | 7 | yes |
+| [`type2.csv`](type2.csv) | Type-2 | 8 | 11 | yes |
+| [`different.csv`](different.csv) | different | 262 | 714 | yes |
+| [`empty_patch.csv`](empty_patch.csv) | empty patch | 9 | 18 | no: one side is the unchanged repository |
+
+The class "no code change" has no pairs, so it has no file.
+
+- **Excluded from differential testing (90 pairs):** exact and Type-1 pairs cannot behave differently. Empty-patch
+  pairs would only test "fix vs no fix", which the benchmark's FAIL_TO_PASS tests already do.
+- **Kept (732 pairs):** same change in another place, Type-2 and different.
+- **Near misses first:** the 18 pairs in "same change, other place" and Type-2 are few, and a single token or place
+  decides some of their outcomes (see [part 3 examples](../../3_patches/examples.md)).
+
+## How to read a file
+
+Each row is a task, with the columns `task_id`, `gold`, `mini` and `ami`. A patch's cell names the other patch or
+patches it forms a pair of this class with. An empty cell means the patch is in no pair of this class.
+
+| task_id | gold | mini | ami | Meaning |
+|---|---|---|---|---|
+| conan-io__conan-17366 (type2.csv) | ami | | gold | gold × ami is Type-2 |
+| aws-cloudformation__cfn-lint-3821 (type1.csv) | | ami | mini | mini × ami is Type-1 |
+| aiogram__aiogram-1594 (different.csv) | mini ami | gold ami | gold mini | all three pairs are different |
+| conan-io__conan-17538 (empty_patch.csv) | ami | ami | gold mini | ami's patch is empty, so gold × ami and mini × ami are empty-patch pairs |
+
+A task can appear in more than one file, because its three pairs can fall into different classes. For example, a
+task whose gold × ami pair is Type-1 shows up in `type1.csv` (gold and ami) and in `different.csv` (gold × mini and
+mini × ami).
+
+The outcome category of a task (both pass, mini only, ami only, both fail) is in
+[`2_agents/tables/tasks_agents.csv`](../../2_agents/tables/tasks_agents.csv).
