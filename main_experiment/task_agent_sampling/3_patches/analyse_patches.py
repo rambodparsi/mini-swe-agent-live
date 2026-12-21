@@ -369,8 +369,8 @@ CLASS_NOTES = {
     "exact": (
         "The two diff files are the same text, character for character. This is the strictest notion of identity; "
         "SWE-RL uses exact match with the oracle patch as a discrete reward in an ablation of its similarity reward "
-        "([Wei et al. 2025](https://arxiv.org/abs/2502.18449)). It is rare between an agent and gold, because the diff "
-        "text also holds hunk headers, line numbers and context lines, which depend on the file version and the tool."),
+        "([Wei et al. 2025](https://arxiv.org/abs/2502.18449)). No agent patch is exact with gold, because the diff text "
+        "also holds hunk headers and context lines, which depend on the tool that made the diff (see Type-1)."),
     "Type-1": (
         f"A Type-1 clone is code that is identical except for whitespace, layout and comments ({ROY}). Program repair "
         "studies use the same rule to call a generated patch correct without running it: identical to the developer "
@@ -404,59 +404,75 @@ CLASS_NOTES = {
     "no code change": (
         "Neither patch changes a code file, only tests or documentation. No pair in this data falls here."),
 }
+HEADERS = (" The text after `@@` in a hunk header is only a label added by the diff tool: gold's diffs label a hunk "
+           "with the nearest `def` or `class` line above it at any indentation, the agents' `git diff` with the "
+           "nearest line at column 0. The label is ignored.")
 EXAMPLES = {
     "exact": [("keras-team__keras-20389", "mini × ami",
-               "Both agents change the exception type with the same one-line edit, and their diffs agree to the last "
-               "character, hunk header included.")],
+               "Both agents change `ValueError` to `IndexError` with the same one-line edit, and their diffs agree to "
+               "the last character, hunk header included.")],
     "Type-1": [("keras-team__keras-20389", "gold × ami",
-                "The same edit as above, but gold's hunk header names another enclosing function "
-                "(`convert_revived_tensor`), most likely because gold's diff was made from a slightly different "
-                "version of the file. The change and its neighbour lines are the same, so the code change is "
-                "identical though the diff text is not."),
+                "The same edit at the same line (699) of the same file. Only the hunk header differs: gold's names "
+                "`convert_revived_tensor`, a function nested inside `deserialize_node` and defined above the change, "
+                "while ami's `git diff` names the enclosing top-level function `deserialize_node`. The code change is "
+                "identical, the diff text is not." + HEADERS),
                ("matplotlib__matplotlib-29486", "gold × mini",
                 "The same assignment. Gold wraps it over two lines with a backslash; mini writes it on one line and "
-                "adds a comment. Removing comments and layout leaves the same statement.")],
+                "adds a comment. Without comments and layout it is the same statement. The hunk headers differ "
+                "(`def stem` vs `class Axes`) for the reason given above. Both patches pass.")],
     "same change, other place": [
         ("matplotlib__matplotlib-29285", "gold × mini",
-         "Both add `ps = np.asarray(ps)`. Gold adds it after `n = len(ps)`, mini before it. Here the order does not "
-         "matter (`len` works on both) and both pass."),
+         "Both add `ps = np.asarray(ps)`. Gold adds it after `n = len(ps)`, mini before it. The order does not change "
+         "what the function does (`len` gives the same result for the list and the array), and both pass."),
         ("reflex-dev__reflex-4266", "gold × mini",
          "Both add the same config field and the same Next.js setting, but in other places: the field after "
-         "`bun_path` (gold) or after `timeout` (mini), and the setting after or before `trailingSlash`. Gold passes and "
-         "mini fails, which shows why the place is checked; the reason for the failure needs a look at the tests.")],
+         "`bun_path` (gold) or after `timeout` (mini), and the setting after (gold) or before (mini) "
+         "`trailingSlash`. The tests compare the generated config string, `{... trailingSlash: true, "
+         "staticPageGenerationTimeout: 60}`, with the keys in this order, so the place decides the outcome: gold "
+         "passes and mini fails.")],
     "Type-2": [
         ("conan-io__conan-17366", "gold × ami",
          "The same warning in the same place; only the value of `warn_tag` differs (`\"risk\"` vs "
-         "`\"options_conflict\"`). One literal is the whole difference, and both fail."),
+         "`\"options_conflict\"`). The test looks for `WARN: risk: There are options conflicts ...` in the output, so "
+         "this one literal decides the outcome: gold passes and ami fails. The hunk headers differ for the reason "
+         "given under Type-1."),
         ("privacyidea__privacyidea-4233", "gold × ami",
          "The same two lines with another dictionary key: gold writes `\"link\"`, ami `\"otpauth\"`. The tests check "
          "`detail.get(\"link\")`, so gold passes and ami fails.")],
     "different": [
         ("reata__sqllineage-694", "mini × ami",
-         "Both add `\"INSERT\"` to the keyword list of the extractor; only ami also adds it to the target table tokens "
-         "of the handler, as gold does. One edit is missing, so the pair is different (similarity 0.67); ami passes "
-         "and mini fails. Gold × ami is Type-1 here: gold also adds a comment to the unchanged `\"OVERWRITE\",` line, "
-         "which is no code change."),
+         "Both add `\"INSERT\"` to the keyword list of the sqlfluff parser (`extractors/create_insert.py`); only ami "
+         "also adds it to `TARGET_TABLE_TOKENS` of the sqlparse parser (`handlers/target.py`), as gold does. With one edit missing, the pair is different "
+         "(similarity 0.67): ami passes and mini fails. Gold × ami is Type-1: gold's only extra is a comment on the "
+         "unchanged `\"OVERWRITE\",` line, which is no code change."),
         ("sympy__sympy-27462", "gold × mini",
-         "Both fix the missing space after `not` in printed code: gold adds `' '` where the operator is printed, mini "
-         "puts the space into the operator table. No changed token is shared (similarity 0.0), yet both pass: a likely "
-         "Type-4 pair that only tests can confirm.")],
+         "Both fix the missing space after `not` in printed Python code: gold adds `' '` where `not` is printed, mini "
+         "puts the space into the operator table. Gold also adds a contributor to `.mailmap`, which our file rule "
+         "counts as a code file. No changed token is shared (similarity 0.0), yet both pass: a possible Type-4 pair, "
+         "which only tests can confirm (mini's change would also affect any other use of the `not` entry).")],
     "empty patch": [("shapely__shapely-2255", "gold × ami",
-                     "Gold adds the same two-line guard to two functions; ami-agent's patch is empty after "
-                     "normalization. Only mini passes this task.")],
+                     "Gold adds the same two-line guard to `_multipoint_from_flatcoords` and "
+                     "`_linestring_from_flatcoords` (each hunk header names the function above the hunk); ami-agent's "
+                     "patch is empty. Gold passes and ami fails.")],
 }
+OUTCOMES = {"both pass": ("passes", "passes"), "mini only": ("passes", "fails"), "ami only": ("fails", "passes"),
+            "both fail": ("fails", "fails")}
+
+
+def outcome(category: str, agent: str) -> str:
+    return "passes" if agent == "gold" else OUTCOMES[category][agent == "ami"]
 
 
 def show(patch: str, limit: int = 14) -> str:
-    lines = [l for l in patch.splitlines()
-             if l[:1] in "+-@" and not l.startswith(("+++", "---"))]
+    lines = [f"# {l.split(' b/', 1)[-1]}" if l.startswith("diff --git") else l for l in patch.splitlines()
+             if (l[:1] in "+-@" and not l.startswith(("+++", "---"))) or l.startswith("diff --git")]
     return "\n".join(lines[:limit] + ([f"... ({len(lines) - limit} more lines)"] if len(lines) > limit else []))
 
 
 def examples(pairs: pd.DataFrame, patches: dict) -> None:
     out = ["# Examples of each class", "",
-           "Each class with its meaning in the literature and real pairs from our data. Patches show hunk headers and "
-           "changed lines (up to 14 lines each). All pairs of a class are listed in "
+           "Each class with its meaning in the literature and real pairs from our data. Patches show file names "
+           "(`# path`), hunk headers and changed lines (up to 14 lines each). Headings give each patch's test outcome. All pairs of a class are listed in "
            "[tables/T5_non_exact_identity_cases.csv](tables/T5_non_exact_identity_cases.csv) and "
            "[tables/pairs.csv](tables/pairs.csv). Generated by `analyse_patches.py`.", ""]
     index = pairs.set_index(["instance_id", "pair"])
@@ -467,8 +483,9 @@ def examples(pairs: pd.DataFrame, patches: dict) -> None:
             if r["class"] != c:
                 print(f"warning: {task} {pair} is now {r['class']}, not {c}")
             a, b = pair.split(" × ")
-            sim = "" if pd.isna(r.similarity) else f", similarity {r.similarity}"
-            out += [f"### {task}: {pair} ({r.category}{sim})", "", note, "", f"**{a}**", "", "```diff",
+            sim = "" if pd.isna(r.similarity) else f"; similarity {r.similarity}"
+            out += [f"### {task}: {pair} ({a} {outcome(r.category, a)}, {b} {outcome(r.category, b)}{sim})", "",
+                    note, "", f"**{a}**", "", "```diff",
                     show(patches[task][a]) or "(empty)", "```", "", f"**{b}**", "", "```diff",
                     show(patches[task][b]) or "(empty)", "```", ""]
     (HERE / "examples.md").write_text("\n".join(out))
