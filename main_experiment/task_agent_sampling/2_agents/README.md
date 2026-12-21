@@ -38,11 +38,37 @@ Similarity measures:
 - **"Same lines as gold":** line similarity 1.
 - **File similarity:** the Jaccard index of the changed source files.
 
+## How to read the figures and tables
+
+- **Colours:**
+  - categories: green = both pass, purple = mini only, yellow = ami only, red = both fail;
+  - agents: purple = mini-SWE-agent, yellow = ami-agent.
+- **Rates and 95% intervals:** a rate is the share of tasks resolved. The 95% interval (Wilson) is the range in which
+  the true rate probably lies, given the number of tasks. With few tasks the interval is wide. When two agents'
+  intervals overlap a lot, the difference may be chance.
+- **Box plots (F4, F7):**
+  - the box holds the middle half of the tasks (25th to 75th percentile), and the line in the box is the median;
+  - the whiskers reach the furthest tasks within 1.5 box lengths;
+  - dots beyond them are single unusual tasks.
+- **Log scale:** an axis marked 10⁰, 10¹, 10² is logarithmic, with each step 10 times the previous one.
+- **Jaccard similarity:** shared items divided by all items, from 0 to 1.
+  - Of changed lines: 0 means no changed line in common, 1 means exactly the same changed lines, and 0.5 means half
+    of all lines changed by either patch are changed by both.
+  - Of files: the same, for changed source files.
+- **p-values:**
+  - McNemar compares the two agents on the same tasks, using only the tasks where they disagree (mini only against
+    ami only).
+  - Kruskal–Wallis asks whether a number (such as fix size) differs between the four categories; χ² asks the same for
+    a share.
+  - Below 0.05 is usually called significant. Values such as 10⁻⁷ mean a difference far beyond chance.
+
 ## Results
 
 ### Categories
 
 ![F1](figures/F1_categories.png)
+
+*F1: the number of tasks in each category, with the share of the 274 in brackets.*
 
 | Category | Tasks | Share | Repositories |
 |---|---|---|---|
@@ -54,13 +80,25 @@ Similarity measures:
 - **Rates:** ami-agent resolves 145 (52.9%, 95% CI 47–59%) and mini-SWE-agent 122 (44.5%, 39–50%).
 - **The difference is significant:** McNemar exact p = 0.015, with 53 ami-only against 30 mini-only tasks.
 - **Agreement:** the two agree on 191 of 274 tasks (70%).
+
+  | | ami resolved | ami not resolved |
+  |---|---|---|
+  | **mini resolved** | 92 (both pass) | 30 (mini only) |
+  | **mini not resolved** | 53 (ami only) | 99 (both fail) |
 - **Empty patches:** 3 of ami-agent's empty patches fall in mini only and 6 in both fail.
 
 ### Fix size separates the categories
 
 ![F2](figures/F2_resolution_by_fix_size.png)
 
+*F2: each point is the share of tasks an agent resolves within one size band of the gold fix (changed source lines);
+n is the number of tasks in the band. The vertical bars are the 95% intervals. The 3 tasks without a `.py` change are
+left out (too few).*
+
 ![F3](figures/F3_category_by_fix_size.png)
+
+*F3: one bar per size band, split into the four categories; each bar adds up to 1 (all tasks of that band). Reading
+down, green shrinks and red grows: the larger the fix, the more often both agents fail.*
 
 | Gold fix (changed lines) | Tasks | mini | ami | both pass | mini only | ami only | both fail |
 |---|---|---|---|---|---|---|---|
@@ -84,6 +122,25 @@ The 3 tasks without a `.py` change are left out of this table (both pass 2, ami 
 
 ![F4](figures/F4_category_features.png)
 
+*F4: box plots of four task features per category, all on log axes. The p-value in each title says whether the
+feature differs between the four categories (Kruskal–Wallis). A box higher up means larger values in that category.*
+
+All task features by category (T4); medians for numbers, shares for yes/no features:
+
+| Feature | both pass | mini only | ami only | both fail | p |
+|---|---|---|---|---|---|
+| gold fix: changed source lines | 8 | 12.5 | 26 | 42 | < 0.001 |
+| gold fix: source files | 1 | 1 | 1 | 2 | < 0.001 |
+| gold fix: hunks | 2 | 2 | 3 | 5 | < 0.001 |
+| FAIL_TO_PASS tests | 1 | 1 | 2 | 3 | < 0.001 |
+| issue length (words) | 141.5 | 167 | 216 | 150 | 0.045 |
+| hints length (words) | 20.5 | 53.5 | 68 | 66 | 0.086 |
+| issue contains code | 72% | 60% | 72% | 71% | 0.65 |
+| issue contains a traceback | 14% | 7% | 9% | 11% | 0.67 |
+| issue names a gold file | 35% | 13% | 19% | 23% | 0.045 |
+| issue names a gold function | 37% | 33% | 36% | 33% | 0.95 |
+| has hints | 64% | 70% | 74% | 75% | 0.41 |
+
 **The issue features barely separate the categories (T4):**
 - **Code, traceback, gold function, hints:** whether the issue has code, a traceback, names a gold function or comes
   with hints does not differ (p 0.40–0.95).
@@ -95,6 +152,32 @@ The 3 tasks without a `.py` change are left out of this table (both pass 2, ami 
 ### Repositories
 
 ![F8](figures/F8_repositories.png)
+
+*F8: one row per repository with 5 or more tasks (task count in brackets). The two dots are each agent's share of
+resolved tasks, and the grey line shows the gap between them. Where only one dot is visible, both agents have the same
+rate.*
+
+| Repository | Tasks | mini | ami | both pass | mini only | ami only | both fail |
+|---|---|---|---|---|---|---|---|
+| conan-io/conan | 29 | 31% | 48% | 5 | 4 | 9 | 11 |
+| aws-cloudformation/cfn-lint | 26 | 42% | 69% | 10 | 1 | 8 | 7 |
+| deepset-ai/haystack | 16 | 44% | 56% | 5 | 2 | 4 | 5 |
+| matplotlib/matplotlib | 12 | 58% | 50% | 6 | 1 | 0 | 5 |
+| reflex-dev/reflex | 12 | 25% | 25% | 1 | 2 | 2 | 7 |
+| instructlab/instructlab | 11 | 27% | 36% | 3 | 0 | 1 | 7 |
+| pdm-project/pdm | 7 | 29% | 29% | 2 | 0 | 0 | 5 |
+| streamlink/streamlink | 7 | 57% | 71% | 3 | 1 | 2 | 1 |
+| pvlib/pvlib-python | 7 | 86% | 57% | 4 | 2 | 0 | 1 |
+| keras-team/keras | 7 | 57% | 57% | 3 | 1 | 1 | 2 |
+| sphinx-doc/sphinx | 6 | 17% | 0% | 0 | 1 | 0 | 5 |
+| run-llama/llama_deploy | 6 | 33% | 33% | 2 | 0 | 0 | 4 |
+| wemake-services/wemake-python-styleguide | 5 | 40% | 40% | 2 | 0 | 0 | 3 |
+| sissbruecker/linkding | 5 | 60% | 40% | 2 | 1 | 0 | 2 |
+| pylint-dev/pylint | 5 | 40% | 60% | 1 | 1 | 2 | 1 |
+| projectmesa/mesa | 5 | 60% | 80% | 2 | 1 | 2 | 0 |
+| joke2k/faker | 5 | 60% | 60% | 3 | 0 | 0 | 2 |
+| Kozea/WeasyPrint | 5 | 60% | 80% | 3 | 0 | 1 | 1 |
+| python-babel/babel | 5 | 60% | 80% | 3 | 0 | 1 | 1 |
 
 Rates differ a lot by repository (T3):
 
@@ -109,7 +192,16 @@ The large repositories fill single categories. conan alone has 11 both-fail and 
 
 ![F5](figures/F5_patch_size_vs_gold.png)
 
+*F5: one point per task; empty patches are left out. x is the size of the gold fix and y the size of the agent's
+patch, both in changed source lines on log axes. Coloured dots are resolved tasks and grey crosses unresolved ones.
+Points on the dashed line have the same size as gold, and points below it are smaller. The title gives the median of
+agent size ÷ gold size.*
+
 ![F6](figures/F6_localization.png)
+
+*F6: shares of non-empty patches, from 0 to 1, for each agent, split into resolved (dark) and not resolved (light).
+"Touches a gold file" means the patch changes at least one source file of the gold fix. "Covers all gold files"
+means it changes every one of them. "Changes source files the gold fix does not" means it also edits other files.*
 
 | | gold | mini | ami |
 |---|---|---|---|
@@ -144,6 +236,10 @@ The large repositories fill single categories. conan alone has 11 both-fail and 
 ### How similar the two agents' patches are
 
 ![F7](figures/F7_similarity.png)
+
+*F7: box plots of the Jaccard similarity of changed source lines (0 = nothing in common, 1 = the same lines), per
+category. Left: mini vs gold, middle: ami vs gold, right: mini vs ami. A box near 0 means the two patches change
+different lines, even if they edit the same files.*
 
 Median line similarity (T8):
 
