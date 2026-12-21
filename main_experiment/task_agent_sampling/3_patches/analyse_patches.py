@@ -136,7 +136,8 @@ def blocks(parsed: dict, mode: str) -> dict:
 
     mode "type1": comments, whitespace and line breaks removed; lines that become empty are dropped, so changes and
     neighbours that are only blank lines or comments vanish. In Python the indentation of a line is kept (it is
-    syntax), except for continuation lines inside open brackets, whose indentation is free. mode "type2": as type1, then identifiers and literals
+    syntax), except for continuation lines (inside open brackets or after a backslash), whose indentation is free.
+    A block whose removed and added code are the same after this (e.g. only a comment changed) is no change. mode "type2": as type1, then identifiers and literals
     replaced by placeholders. Removed and added lines of a block are each joined into one string, so a statement
     wrapped over several lines equals the same statement on one line.
     """
@@ -146,15 +147,18 @@ def blocks(parsed: dict, mode: str) -> dict:
         for hunk in hunks:
             texts = strip_comments([t for _, t in hunk], path)
             python = PurePosixPath(path).suffix.lower() in (".py", ".pyi", ".pyx")
-            depth = {"-": 0, "+": 0}
+            depth, joined = {"-": 0, "+": 0}, {"-": False, "+": False}
             seq = []
             for (sign, _), text in zip(hunk, texts):
                 sides = "-+" if sign == " " else sign
                 indent = len(text) - len(text.lstrip())
-                opened = python and depth[sides[0]] > 0
+                opened = python and (depth[sides[0]] > 0 or joined[sides[0]])
+                backslash = text.rstrip().endswith("\\")
+                text = text.rstrip().removesuffix("\\")
                 for side in sides:
                     code = STRING.sub("", text)
                     depth[side] = max(0, depth[side] + sum(map(code.count, "([{")) - sum(map(code.count, ")]}")))
+                    joined[side] = backslash
                 text = type2(text) if mode == "type2" else text
                 text = re.sub(r"\s+", "", text)
                 if text:
@@ -171,7 +175,8 @@ def blocks(parsed: dict, mode: str) -> dict:
                 after = seq[j][1] if j < len(seq) else None
                 removed = "".join(t for s, t in seq[i:j] if s == "-")
                 added = "".join(t for s, t in seq[i:j] if s == "+")
-                file_blocks.append((before, removed, added, after))
+                if removed != added:
+                    file_blocks.append((before, removed, added, after))
                 i = j
         if file_blocks:
             out[path] = file_blocks

@@ -22,7 +22,7 @@ Changed lines of both patches (up to 14 each), for checking the classes by eye. 
 +    "Sid"
 ```
 
-## Type-1 (58 pairs)
+## Type-1 (60 pairs)
 
 ### aws-cloudformation__cfn-lint-3768: gold × ami (ami only, similarity 1.0)
 
@@ -113,7 +113,7 @@ Changed lines of both patches (up to 14 each), for checking the classes by eye. 
 +            ps = np.asarray(ps)
 ```
 
-## Type-2 (10 pairs)
+## Type-2 (11 pairs)
 
 ### aws-cloudformation__cfn-lint-4016: mini × ami (both fail, similarity 0.965)
 
@@ -147,7 +147,7 @@ Changed lines of both patches (up to 14 each), for checking the classes by eye. 
 +        output.warning("There are options conflicts in the dependency graph", warn_tag="options_conflict")
 ```
 
-## different (717 pairs)
+## different (714 pairs)
 
 ### aiogram__aiogram-1594: gold × mini (both fail, similarity 0.156)
 
