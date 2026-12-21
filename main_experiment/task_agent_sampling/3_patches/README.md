@@ -56,6 +56,10 @@ The classes are tested in this order, and a pair gets the first that fits.
 - **Whitespace and layout:** all whitespace is removed and lines that become empty are dropped. The removed lines of
   a block are joined into one string, and so are its added lines, so a statement wrapped over several lines equals
   the same statement on one line.
+- **Python indentation is kept:** in Python, indentation is syntax, so each line keeps its indentation width. The
+  exception is continuation lines inside open brackets, whose indentation is free. Without this, encode/starlette-2812
+  came out identical for mini and ami, although mini raises the exception inside the inner function and ami outside
+  it; mini passes and ami fails.
 - **Type-2:** string and number literals become `LIT`, and every other name becomes `ID`, except Python keywords. As
   in the clone definition, renaming need not be consistent ([Roy et al. 2009](https://doi.org/10.1016/j.scico.2009.02.007)).
 - **Similarity of different pairs:** the `difflib.SequenceMatcher` ratio of the changed code, the measure SWE-RL uses
@@ -98,7 +102,84 @@ patches are identical.
 
 ## Results
 
-To be written from the results of the run on our server.
+### F1: how each pair of patches compares
+
+![F1](figures/F1_classes_by_pair.png)
+
+*How to read:* one bar per pair type, 274 tasks each. Dark blue (exact) and blue (Type-1) are identical patches;
+light blue and orange are near misses; grey is different; red is an empty ami-agent patch. Numbers are tasks.
+
+| | gold × mini | gold × ami | mini × ami |
+|---|---|---|---|
+| identical (exact + Type-1) | 10 (3.6%) | 38 (13.9%) | 22 (8.0%) |
+| same change, other place | 3 | 2 | 2 |
+| Type-2 | 3 | 2 | 5 |
+| different | 258 | 223 | 236 |
+| empty patch | 0 | 9 | 9 |
+
+- **Identical patches are rare.** Of 274 tasks, ami-agent wrote gold's patch in 38 and mini-SWE-agent in 10.
+  None of them is byte-identical to gold; all differ in whitespace, layout or comments.
+- **Only mini × ami has exact copies (12).** Two agents that both find the obvious small fix often write it the same
+  way. Gold's diffs come from the developers' commits and differ in context lines and formatting.
+- **Some identical pairs differ in tests or docs.** Of the identical pairs, 3 gold × mini and 10 gold × ami change
+  test or doc files differently. These pairs are still counted as identical, because the code change is the same.
+  In all 13, gold adds documentation, mostly a changelog
+  entry, and the agent adds none.
+- **Near misses are few:** 17 pairs in all (7 same change in another place, 10 Type-2).
+
+### F2: the same classes by outcome category
+
+![F2](figures/F2_classes_by_category.png)
+
+*How to read:* one panel per pair type, one bar per outcome category from part 2; the number in brackets is the
+number of tasks in the category.
+
+- **Identical patches sit almost only where both patches pass.** Every pair identical to gold passes, as it must.
+  ami's 38 copies of gold are 25 "both pass" and 13 "ami only", so about a quarter of ami's 53 "ami only" wins are
+  gold's own fix.
+- **All 70 identical pairs have the same test outcome.** This is a check of the method from outside it, since the
+  tests were not used to build the classes. The near misses are not that safe: 5 of 17 have different outcomes.
+  - **reflex-4266:** mini makes gold's change next to other lines, and fails.
+  - **privacyidea-4233:** ami writes the key `"otpauth"` where gold and mini write `"link"`, and fails.
+  - **conan-17366:** ami's warning tag differs from gold's (`"options_conflict"` vs `"risk"`), and it fails.
+- **Three "both fail" tasks have mini and ami identical:** 1 exact, 2 Type-1. Both agents wrote the same wrong fix.
+
+### Groups of identical patches per task
+
+| groups | both pass | mini only | ami only | both fail | all |
+|---|---|---|---|---|---|
+| all different | 51 | 29 | 40 | 96 | 216 |
+| {gold, ami} {mini} | 19 | 0 | 13 | 0 | 32 |
+| {mini, ami} {gold} | 13 | 0 | 0 | 3 | 16 |
+| {gold, mini, ami} | 6 | 0 | 0 | 0 | 6 |
+| {gold, mini} {ami} | 3 | 1 | 0 | 0 | 4 |
+
+- In **216 of 274 tasks (79%), no two of the three patches are identical.**
+- In "both pass", 41 of 92 tasks have at least two identical patches, against 3 of 99 in "both fail".
+
+### How close the different pairs are
+
+| similarity | gold × mini | gold × ami | mini × ami |
+|---|---|---|---|
+| 0–0.25 | 102 | 75 | 87 |
+| 0.25–0.5 | 74 | 60 | 71 |
+| 0.5–0.75 | 58 | 50 | 54 |
+| 0.75–0.9 | 15 | 22 | 16 |
+| 0.9–1 | 9 | 16 | 8 |
+| median | 0.35 | 0.38 | 0.34 |
+
+*How to read:* the token similarity of the changed code (0 = nothing in common, 1 = the same tokens in the same
+order) for the pairs classed "different". Most different pairs are clearly different (median about 0.35). 30 of
+the 33 pairs above 0.9 still have the same test outcome.
+
+### What this means for the next step
+
+- **The 70 identical pairs need no differential tests:** the same code cannot behave differently. They can be
+  labelled equivalent statically (CPE level of identical code).
+- **The 17 near misses and the 33 different pairs with similarity above 0.9 are the cases to test first.** A few tokens
+  decide the outcome in 5 of the 17.
+- **Sampling (part 4) should flag the groups**, so that a stratum is not filled with copies of the gold patch; this
+  matters most for "ami only", where 13 of 53 tasks are gold's fix.
 
 ## Limitations
 

@@ -135,7 +135,8 @@ def blocks(parsed: dict, mode: str) -> dict:
     """Per file: blocks (before, removed, added, after) after normalization.
 
     mode "type1": comments, whitespace and line breaks removed; lines that become empty are dropped, so changes and
-    neighbours that are only blank lines or comments vanish. mode "type2": as type1, then identifiers and literals
+    neighbours that are only blank lines or comments vanish. In Python the indentation of a line is kept (it is
+    syntax), except for continuation lines inside open brackets, whose indentation is free. mode "type2": as type1, then identifiers and literals
     replaced by placeholders. Removed and added lines of a block are each joined into one string, so a statement
     wrapped over several lines equals the same statement on one line.
     """
@@ -144,12 +145,20 @@ def blocks(parsed: dict, mode: str) -> dict:
         file_blocks = []
         for hunk in hunks:
             texts = strip_comments([t for _, t in hunk], path)
+            python = PurePosixPath(path).suffix.lower() in (".py", ".pyi", ".pyx")
+            depth = {"-": 0, "+": 0}
             seq = []
             for (sign, _), text in zip(hunk, texts):
+                sides = "-+" if sign == " " else sign
+                indent = len(text) - len(text.lstrip())
+                opened = python and depth[sides[0]] > 0
+                for side in sides:
+                    code = STRING.sub("", text)
+                    depth[side] = max(0, depth[side] + sum(map(code.count, "([{")) - sum(map(code.count, ")]}")))
                 text = type2(text) if mode == "type2" else text
                 text = re.sub(r"\s+", "", text)
                 if text:
-                    seq.append((sign, text))
+                    seq.append((sign, text if not python or opened else f"{indent}>{text}"))
             i = 0
             while i < len(seq):
                 if seq[i][0] == " ":

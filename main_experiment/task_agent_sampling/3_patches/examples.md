@@ -22,7 +22,7 @@ Changed lines of both patches (up to 14 each), for checking the classes by eye. 
 +    "Sid"
 ```
 
-## Type-1 (59 pairs)
+## Type-1 (58 pairs)
 
 ### aws-cloudformation__cfn-lint-3768: gold × ami (ami only, similarity 1.0)
 
@@ -133,7 +133,7 @@ Changed lines of both patches (up to 14 each), for checking the classes by eye. 
 +     "pattern": "^[A-Za-z0-9]*$"
 ```
 
-### conan-io__conan-17366: gold × ami (both fail, similarity 0.941)
+### conan-io__conan-17366: gold × ami (both fail, similarity 0.947)
 
 **gold**
 
@@ -147,9 +147,9 @@ Changed lines of both patches (up to 14 each), for checking the classes by eye. 
 +        output.warning("There are options conflicts in the dependency graph", warn_tag="options_conflict")
 ```
 
-## different (716 pairs)
+## different (717 pairs)
 
-### aiogram__aiogram-1594: gold × mini (both fail, similarity 0.161)
+### aiogram__aiogram-1594: gold × mini (both fail, similarity 0.156)
 
 **gold**
 
@@ -181,7 +181,7 @@ Changed lines of both patches (up to 14 each), for checking the classes by eye. 
 +
 ```
 
-### aiogram__aiogram-1594: gold × ami (both fail, similarity 0.166)
+### aiogram__aiogram-1594: gold × ami (both fail, similarity 0.161)
 
 **gold**
 
