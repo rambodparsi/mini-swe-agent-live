@@ -1,4 +1,5 @@
-"""Part 4: one CSV per patch class from part 3, the pool to sample from.
+"""Part 4: one CSV per patch class from part 3, the pool to sample from, and all_tasks_by_classes.csv with the class
+of every pair of every task.
 
 Each file has the columns task_id, gold, mini, ami. A cell names the other patch(es) that this patch forms a pair of
 the class with; an empty cell means the patch is in no pair of this class. Example: in Type-1.csv, gold = "ami" and
@@ -31,6 +32,12 @@ def main():
                               for t in order if t in rows], columns=["task_id", *PATCHES])
         table.to_csv(HERE / f"{name}.csv", index=False)
         print(f"{name}.csv: {len(table)} tasks, {int((pairs['class'] == cls).sum())} pairs")
+    wide = pairs.pivot(index="instance_id", columns="pair", values="class").reindex(order)
+    wide.columns = [c.replace(" × ", "_x_") for c in wide.columns]
+    groups = pd.read_csv(HERE.parents[1] / "3_patches/tables/tasks_groups.csv").set_index("instance_id").groups
+    wide = wide[["gold_x_mini", "gold_x_ami", "mini_x_ami"]].assign(identical_groups=groups)
+    wide.rename_axis("task_id").to_csv(HERE / "all_tasks_by_classes.csv")
+    print(f"all_tasks_by_classes.csv: {len(wide)} tasks")
 
 
 if __name__ == "__main__":

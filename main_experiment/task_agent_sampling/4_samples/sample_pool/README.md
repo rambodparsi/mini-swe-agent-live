@@ -22,6 +22,11 @@ It reads `3_patches/tables/pairs.csv`, so rerun it whenever part 3 changes.
 
 The class "no code change" has no pairs, so it has no file.
 
+[`all_tasks_by_classes.csv`](all_tasks_by_classes.csv) has all 274 tasks in one table: the class of each pair
+(`gold_x_mini`, `gold_x_ami`, `mini_x_ami`) and `identical_groups`, the patches that are identical (exact or Type-1).
+For example, `{gold, ami} {mini}` means gold and ami are identical and mini differs; `all different` means no two
+patches are identical.
+
 - **Excluded from differential testing (90 pairs):** exact and Type-1 pairs cannot behave differently. Empty-patch
   pairs would only test "fix vs no fix", which the benchmark's FAIL_TO_PASS tests already do.
 - **Kept (732 pairs):** same change in another place, Type-2 and different.
