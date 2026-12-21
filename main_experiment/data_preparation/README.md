@@ -71,11 +71,10 @@ Details: [`after_evaluation/README.md`](after_evaluation/README.md).
 
 | File | Content |
 |---|---|
-| [`patches_before_evaluation.csv`](patches_before_evaluation.csv) | one row per task: gold, mini-SWE-agent and ami-agent patch and whether it resolved the task; ami-agent's published patch and leaderboard result |
-| [`patches_after_evaluation.csv`](patches_after_evaluation.csv) | the same, with ami-agent's normalized patch (as evaluated on our server) and its final result |
+| [`patches_before_evaluation.csv`](patches_before_evaluation.csv) | one row per task: whether gold, ami-agent and mini-SWE-agent resolved it; ami-agent from the leaderboard |
+| [`patches_after_evaluation.csv`](patches_after_evaluation.csv) | the same, with ami-agent's final result on our server |
 
-Columns: `instance_id, gold_patch, gold_resolved, mini_patch, mini_resolved, ami_patch, ami_resolved`. Gold and
-mini-SWE-agent are identical in both files.
+Columns: `task_id, gold, ami, mini` (`True` = resolved). Gold and mini-SWE-agent are identical in both files.
 
 `build_patch_tables.py` builds the two CSV files; `build_before_evaluation.py` rebuilds `before_evaluation/` from `agent_runs/`; `analyse_first_server_run.py` builds
 the cause table of the first server run; `build_final_ami_results.py` builds the final ami-agent results (all from the
