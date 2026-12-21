@@ -9,7 +9,11 @@ ami = "gold" means gold × ami is a Type-1 pair.
 """
 from pathlib import Path
 
-import pandas as pd
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import pandas as pd  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 PAIRS = HERE.parents[1] / "3_patches/tables/pairs.csv"
@@ -38,6 +42,21 @@ def main():
     wide = wide[["gold_x_mini", "gold_x_ami", "mini_x_ami"]].assign(identical_groups=groups)
     wide.rename_axis("task_id").to_csv(HERE / "all_tasks_by_classes.csv")
     print(f"all_tasks_by_classes.csv: {len(wide)} tasks")
+    plot_groups(wide.identical_groups)
+
+
+def plot_groups(groups: pd.Series) -> None:
+    counts = groups.value_counts().sort_values()
+    fig, ax = plt.subplots(figsize=(6.5, 2.6))
+    ax.barh(counts.index, counts.values, color=["#cbd5e0" if g == "all different" else "#3182ce" for g in counts.index])
+    for y, v in enumerate(counts.values):
+        ax.text(v + 2, y, f"{v} ({v / counts.sum():.0%})", va="center", fontsize=8)
+    ax.set_xlim(0, counts.max() * 1.18)
+    ax.set_xlabel(f"tasks (of {counts.sum()})")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.set_title("Which patches of a task are identical (exact or Type-1)", loc="left", fontsize=10)
+    fig.savefig(HERE / "identical_groups.png", dpi=200, bbox_inches="tight")
+    plt.close(fig)
 
 
 if __name__ == "__main__":

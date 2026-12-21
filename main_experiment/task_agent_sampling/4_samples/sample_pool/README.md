@@ -27,6 +27,13 @@ The class "no code change" has no pairs, so it has no file.
 For example, `{gold, ami} {mini}` means gold and ami are identical and mini differs; `all different` means no two
 patches are identical.
 
+![Identical groups](identical_groups.png)
+
+*How to read:* one bar per value of `identical_groups`, as task counts and shares of the 274 tasks. Patches in the
+same braces are identical. For example, `{gold, ami} {mini}` means ami's patch is identical to gold's and mini's
+patch differs. In 214 tasks (78%), no two patches are identical. In 60 tasks, at least one pair is identical and
+needs no differential test.
+
 - **Excluded from differential testing (90 pairs):** exact and Type-1 pairs cannot behave differently. Empty-patch
   pairs would only test "fix vs no fix", which the benchmark's FAIL_TO_PASS tests already do.
 - **Kept (732 pairs):** same change in another place, Type-2 and different.
