@@ -43,23 +43,24 @@ Similarity measures:
 - **Colours:**
   - categories: green = both pass, purple = mini only, yellow = ami only, red = both fail;
   - agents: purple = mini-SWE-agent, yellow = ami-agent.
-- **Rates and 95% intervals:** a rate is the share of tasks resolved. The 95% interval (Wilson) is the range in which
+- **Rates and 95% intervals** (Wilson, 1927): a rate is the share of tasks resolved. The 95% interval (Wilson) is the range in which
   the true rate probably lies, given the number of tasks. With few tasks the interval is wide. When two agents'
   intervals overlap a lot, the difference may be chance.
-- **Box plots (F4, F7):**
+- **Box plots (F4, F7)** (Tukey, 1977):
   - the box holds the middle half of the tasks (25th to 75th percentile), and the line in the box is the median;
   - the whiskers reach the furthest tasks within 1.5 box lengths;
   - dots beyond them are single unusual tasks.
 - **Log scale:** an axis marked 10⁰, 10¹, 10² is logarithmic, with each step 10 times the previous one.
-- **Jaccard similarity:** shared items divided by all items, from 0 to 1.
+- **Jaccard similarity** (Jaccard, 1912): shared items divided by all items, from 0 to 1.
   - Of changed lines: 0 means no changed line in common, 1 means exactly the same changed lines, and 0.5 means half
     of all lines changed by either patch are changed by both.
   - Of files: the same, for changed source files.
 - **p-values:**
-  - McNemar compares the two agents on the same tasks, using only the tasks where they disagree (mini only against
+  - McNemar (McNemar, 1947) compares the two agents on the same tasks, using only the tasks where they disagree (mini only against
     ami only).
-  - Kruskal–Wallis asks whether a number (such as fix size) differs between the four categories; χ² asks the same for
-    a share.
+  - Kruskal–Wallis (Kruskal & Wallis, 1952) asks whether a number (such as fix size) differs between the four
+    categories; the χ² test (Pearson, 1900) asks the same for a share. All tests are computed with SciPy
+    (Virtanen et al., 2020).
   - Below 0.05 is usually called significant. Values such as 10⁻⁷ mean a difference far beyond chance.
 
 ## Results
@@ -79,7 +80,8 @@ Similarity measures:
 
 - **Rates:** ami-agent resolves 145 (52.9%, 95% CI 47–59%) and mini-SWE-agent 122 (44.5%, 39–50%).
 - **The difference is significant:** McNemar exact p = 0.015, with 53 ami-only against 30 mini-only tasks.
-- **Agreement:** the two agree on 191 of 274 tasks (70%).
+- **Same outcome for both agents:** in 191 of 274 tasks (70%) both agents get the same result, either both resolve
+  (92) or both fail (99). In the other 83 tasks exactly one of them resolves the task (30 mini only, 53 ami only).
 
   | | ami resolved | ami not resolved |
   |---|---|---|
@@ -156,28 +158,6 @@ All task features by category (T4); medians for numbers, shares for yes/no featu
 *F8: one row per repository with 5 or more tasks (task count in brackets). The two dots are each agent's share of
 resolved tasks, and the grey line shows the gap between them. Where only one dot is visible, both agents have the same
 rate.*
-
-| Repository | Tasks | mini | ami | both pass | mini only | ami only | both fail |
-|---|---|---|---|---|---|---|---|
-| conan-io/conan | 29 | 31% | 48% | 5 | 4 | 9 | 11 |
-| aws-cloudformation/cfn-lint | 26 | 42% | 69% | 10 | 1 | 8 | 7 |
-| deepset-ai/haystack | 16 | 44% | 56% | 5 | 2 | 4 | 5 |
-| matplotlib/matplotlib | 12 | 58% | 50% | 6 | 1 | 0 | 5 |
-| reflex-dev/reflex | 12 | 25% | 25% | 1 | 2 | 2 | 7 |
-| instructlab/instructlab | 11 | 27% | 36% | 3 | 0 | 1 | 7 |
-| pdm-project/pdm | 7 | 29% | 29% | 2 | 0 | 0 | 5 |
-| streamlink/streamlink | 7 | 57% | 71% | 3 | 1 | 2 | 1 |
-| pvlib/pvlib-python | 7 | 86% | 57% | 4 | 2 | 0 | 1 |
-| keras-team/keras | 7 | 57% | 57% | 3 | 1 | 1 | 2 |
-| sphinx-doc/sphinx | 6 | 17% | 0% | 0 | 1 | 0 | 5 |
-| run-llama/llama_deploy | 6 | 33% | 33% | 2 | 0 | 0 | 4 |
-| wemake-services/wemake-python-styleguide | 5 | 40% | 40% | 2 | 0 | 0 | 3 |
-| sissbruecker/linkding | 5 | 60% | 40% | 2 | 1 | 0 | 2 |
-| pylint-dev/pylint | 5 | 40% | 60% | 1 | 1 | 2 | 1 |
-| projectmesa/mesa | 5 | 60% | 80% | 2 | 1 | 2 | 0 |
-| joke2k/faker | 5 | 60% | 60% | 3 | 0 | 0 | 2 |
-| Kozea/WeasyPrint | 5 | 60% | 80% | 3 | 0 | 1 | 1 |
-| python-babel/babel | 5 | 60% | 80% | 3 | 0 | 1 | 1 |
 
 Rates differ a lot by repository (T3):
 
@@ -277,3 +257,20 @@ Median line similarity (T8):
   decide that.
 - **The two agents had different conditions:** ami-agent saw the failing-test names and hints, mini-SWE-agent did not.
 - **Each agent made one attempt per task,** and each result is a single evaluation.
+
+## References for the methods
+
+- Jaccard, P. (1912). The distribution of the flora in the alpine zone. *New Phytologist*, 11(2), 37–50.
+  https://doi.org/10.1111/j.1469-8137.1912.tb05611.x (Jaccard similarity)
+- Kruskal, W. H., & Wallis, W. A. (1952). Use of ranks in one-criterion variance analysis. *Journal of the American
+  Statistical Association*, 47(260), 583–621. https://doi.org/10.1080/01621459.1952.10483441
+- McNemar, Q. (1947). Note on the sampling error of the difference between correlated proportions or percentages.
+  *Psychometrika*, 12(2), 153–157. https://doi.org/10.1007/BF02295996
+- Pearson, K. (1900). On the criterion that a given system of deviations from the probable in the case of a correlated
+  system of variables is such that it can be reasonably supposed to have arisen from random sampling. *Philosophical
+  Magazine*, 50(302), 157–175. https://doi.org/10.1080/14786440009463897 (χ² test)
+- Tukey, J. W. (1977). *Exploratory Data Analysis*. Addison-Wesley. (box plots)
+- Wilson, E. B. (1927). Probable inference, the law of succession, and statistical inference. *Journal of the
+  American Statistical Association*, 22(158), 209–212. https://doi.org/10.1080/01621459.1927.10502953 (95% interval)
+- Virtanen, P., et al. (2020). SciPy 1.0: fundamental algorithms for scientific computing in Python. *Nature
+  Methods*, 17, 261–272. https://doi.org/10.1038/s41592-019-0686-2 (implementation of the tests)

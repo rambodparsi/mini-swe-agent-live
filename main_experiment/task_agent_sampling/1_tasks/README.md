@@ -36,18 +36,19 @@ Feature definitions:
 
 - **Colours:** blue is the 274 tasks whose gold patch passes (the analysis set), orange the 26 whose gold patch fails.
   F1 uses one colour per row.
-- **Median and IQR:** the median is the middle value, so half the tasks lie below it. The IQR (interquartile range)
+- **Median and IQR** (Tukey, 1977): the median is the middle value, so half the tasks lie below it. The IQR (interquartile range)
   is the middle half of the tasks, from the 25th to the 75th percentile. These are used instead of mean values,
   because a few very large tasks pull the mean up.
 - **Log scale:** an axis marked 10⁰, 10¹, 10², 10³ is logarithmic, with each step 10 times the previous one (1, 10,
   100, 1,000). It is used where values range from 1 to more than 1,000, so small and large tasks are both visible.
-- **Spearman ρ (rho):** the correlation of two features by rank, from −1 to 1.
+- **Spearman ρ (rho)** (Spearman, 1904): the correlation of two features by rank, from −1 to 1.
   - 1 means that when one is higher, the other is always higher too.
   - 0 means no relation; −1 means the opposite direction.
-  - As a rough guide, 0.1 is weak, 0.3 moderate and 0.5 or more strong.
+  - As a rough guide, 0.1 is weak, 0.3 moderate and 0.5 or more strong (Cohen, 1988).
 - **p-value:** the probability of a difference at least this large between the two groups if there were no real
   difference. Below 0.05 is usually called significant.
-  - Mann–Whitney compares numbers, such as lengths; Fisher's exact test compares shares, such as "has a traceback".
+  - Mann–Whitney (Mann & Whitney, 1947) compares numbers, such as lengths; Fisher's exact test (Fisher, 1922)
+    compares shares, such as "has a traceback". Both are computed with SciPy (Virtanen et al., 2020).
   - With 26 tasks in one group, only large differences can reach significance.
 
 ## Results
@@ -60,13 +61,6 @@ Feature definitions:
 percentage is their share of the 274. mini-SWE-agent and ami-agent are two separate counts of the same 274 tasks,
 not consecutive steps.*
 
-| Set | Tasks | Share of 300 | Share of 274 |
-|---|---|---|---|
-| SWE-bench-Live lite tasks | 300 | 100% | – |
-| gold patch passes on our server | 274 | 91.3% | 100% |
-| mini-SWE-agent resolves | 122 | – | 44.5% |
-| ami-agent resolves (final) | 145 | – | 52.9% |
-
 The gold patch passes on 274 of the 300 tasks (91%). On these 274 tasks, mini-SWE-agent resolves 122 (44.5%) and
 ami-agent 145 (52.9%, final result on our server).
 
@@ -77,32 +71,7 @@ ami-agent 145 (52.9%, final result on our server).
 *F2: one bar per repository, for the 20 repositories with the most tasks. Blue is the tasks whose gold patch passes,
 orange those whose gold patch fails; the whole bar is the repository's tasks.*
 
-Repositories with 5 or more tasks (T2; "median lines" is the median changed source lines of the gold fix):
-
-| Repository | Tasks | Gold passes | Share of 274 | Median lines | Median FAIL_TO_PASS |
-|---|---|---|---|---|---|
-| conan-io/conan | 30 | 29 | 10.6% | 16 | 2 |
-| aws-cloudformation/cfn-lint | 26 | 26 | 9.5% | 15 | 1 |
-| deepset-ai/haystack | 16 | 16 | 5.8% | 28.5 | 2 |
-| matplotlib/matplotlib | 12 | 12 | 4.4% | 16 | 1 |
-| reflex-dev/reflex | 12 | 12 | 4.4% | 20.5 | 2.5 |
-| instructlab/instructlab | 11 | 11 | 4.0% | 41 | 3 |
-| run-llama/llama_deploy | 8 | 6 | 2.2% | 56.5 | 2.5 |
-| pdm-project/pdm | 7 | 7 | 2.6% | 22 | 1 |
-| pvlib/pvlib-python | 7 | 7 | 2.6% | 79 | 3 |
-| pydata/xarray | 7 | 4 | 1.5% | 14 | 2 |
-| streamlink/streamlink | 7 | 7 | 2.6% | 20 | 3 |
-| keras-team/keras | 7 | 7 | 2.6% | 35 | 1 |
-| sphinx-doc/sphinx | 6 | 6 | 2.2% | 68.5 | 4 |
-| Kozea/WeasyPrint | 5 | 5 | 1.8% | 13 | 1 |
-| wemake-services/wemake-python-styleguide | 5 | 5 | 1.8% | 31 | 2 |
-| sissbruecker/linkding | 5 | 5 | 1.8% | 13 | 2 |
-| pylint-dev/pylint | 5 | 5 | 1.8% | 10 | 1 |
-| python-babel/babel | 5 | 5 | 1.8% | 8 | 5 |
-| projectmesa/mesa | 5 | 5 | 1.8% | 21 | 2 |
-| privacyidea/privacyidea | 5 | 2 | 0.7% | 44 | 1 |
-| joke2k/faker | 5 | 5 | 1.8% | 30 | 1 |
-| kedro-org/kedro | 5 | 2 | 0.7% | 29 | 1 |
+Per-repository counts, median fix size and median FAIL_TO_PASS: [`T2_repositories.csv`](tables/T2_repositories.csv).
 
 - **Repositories:** the 274 tasks come from 66 repositories.
   - **Two repositories dominate:** conan (29) and cfn-lint (26), together 20% of the tasks.
@@ -110,15 +79,6 @@ Repositories with 5 or more tasks (T2; "median lines" is the median changed sour
   - Any sample needs a cap per repository, or conan and cfn-lint will dominate it.
 - **Time:** every month from October 2024 to March 2025 has exactly 50 tasks
   ([F3](figures/F3_months.png), T3). After removing tasks where gold fails, each month keeps 40–49 of them.
-
-  | Month | Tasks | Gold passes | Repositories |
-  |---|---|---|---|
-  | 2024-10 | 50 | 49 | 25 |
-  | 2024-11 | 50 | 45 | 26 |
-  | 2024-12 | 50 | 45 | 23 |
-  | 2025-01 | 50 | 40 | 30 |
-  | 2025-02 | 50 | 47 | 32 |
-  | 2025-03 | 50 | 48 | 27 |
 - **Where gold fails:** the 26 failing tasks cluster in a few repositories (T7):
   - smolagents 4 of 4; kedro, privacyidea, xarray, PyPSA and python-telegram-bot 3 each; llama_deploy 2.
   - These tasks need things our server does not provide, such as network access.
@@ -174,15 +134,6 @@ Size bands of the gold fix (T5): the rows are changed source lines, the columns 
 *F5: the share of tasks whose issue has each property, from 0 (none) to 1 (all). The blue bar is the 274 tasks and
 the orange bar the 26 whose gold patch fails.*
 
-| Issue property | Gold passes (274) | Gold fails (26) |
-|---|---|---|
-| contains code | 70% | 58% |
-| contains a traceback | 11% | 12% |
-| contains a link | 52% | 65% |
-| names a file of the gold fix | 25% | 35% |
-| names a function of the gold fix | 35% | 42% |
-| has hints (`hints_text`) | 70% | 69% |
-
 Of the 274 issues:
 - **Code:** 70% contain code, 68% as a fenced code block.
 - **Links:** 52% contain a link.
@@ -204,17 +155,6 @@ left to top right; they form a cloud with no direction (ρ = 0.01).*
 
 *F7: the Spearman correlation (ρ) of each pair of features, on the 274 tasks. Red is positive, blue negative and
 white none; the darker the colour, the stronger the correlation. The diagonal is always 1 (a feature with itself).*
-
-| | issue words | gold lines | gold files | gold hunks | gold functions | F2P tests | P2P tests | hint words |
-|---|---|---|---|---|---|---|---|---|
-| issue words | 1 | 0.01 | −0.06 | −0.03 | −0.03 | −0.01 | −0.04 | 0.19 |
-| gold lines | 0.01 | 1 | 0.58 | 0.80 | 0.82 | 0.37 | −0.09 | 0.05 |
-| gold files | −0.06 | 0.58 | 1 | 0.74 | 0.72 | 0.36 | −0.07 | 0.08 |
-| gold hunks | −0.03 | 0.80 | 0.74 | 1 | 0.85 | 0.37 | −0.08 | 0.08 |
-| gold functions | −0.03 | 0.82 | 0.72 | 0.85 | 1 | 0.36 | −0.06 | 0.08 |
-| F2P tests | −0.01 | 0.37 | 0.36 | 0.37 | 0.36 | 1 | 0.00 | 0.04 |
-| P2P tests | −0.04 | −0.09 | −0.07 | −0.08 | −0.06 | 0.00 | 1 | 0.15 |
-| hint words | 0.19 | 0.05 | 0.08 | 0.08 | 0.08 | 0.04 | 0.15 | 1 |
 
 - **The measures of fix size move together.** Changed lines, files, hunks and functions all correlate at Spearman ρ
   0.58–0.85. One of them (changed lines) is enough to describe fix size.
@@ -301,3 +241,17 @@ these features.
   - "Names a gold function" can match a common word used as a function name, even with the 4-character minimum.
   - Functions are counted from hunk headers, so a change at module level counts no function.
 - **Source lines include comments and docstrings changed in `.py` files.**
+
+## References for the methods
+
+- Fisher, R. A. (1922). On the interpretation of χ² from contingency tables, and the calculation of P. *Journal of the
+  Royal Statistical Society*, 85(1), 87–94. https://doi.org/10.2307/2340521 (Fisher's exact test)
+- Mann, H. B., & Whitney, D. R. (1947). On a test of whether one of two random variables is stochastically larger than
+  the other. *Annals of Mathematical Statistics*, 18(1), 50–60. https://doi.org/10.1214/aoms/1177730491
+- Spearman, C. (1904). The proof and measurement of association between two things. *American Journal of Psychology*,
+  15(1), 72–101. https://doi.org/10.2307/1412159
+- Cohen, J. (1988). *Statistical Power Analysis for the Behavioral Sciences* (2nd ed.). Lawrence Erlbaum. (0.1 / 0.3 /
+  0.5 as weak / moderate / strong)
+- Tukey, J. W. (1977). *Exploratory Data Analysis*. Addison-Wesley. (median, quartiles and box plots)
+- Virtanen, P., et al. (2020). SciPy 1.0: fundamental algorithms for scientific computing in Python. *Nature
+  Methods*, 17, 261–272. https://doi.org/10.1038/s41592-019-0686-2 (implementation of the tests)
