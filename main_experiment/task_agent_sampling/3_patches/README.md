@@ -123,8 +123,7 @@ light blue and orange are near misses; grey is different; red is an empty ami-ag
   way. Gold's diffs come from the developers' commits and differ in context lines and formatting.
 - **Some identical pairs differ in tests or docs.** Of the identical pairs, 3 gold × mini and 10 gold × ami change
   test or doc files differently. These pairs are still counted as identical, because the code change is the same.
-  In all 13, gold adds documentation, mostly a changelog
-  entry, and the agent adds none.
+  In all 13, gold adds documentation, mostly a changelog entry, and the agent adds none.
 - **Near misses are few:** 17 pairs in all (7 same change in another place, 10 Type-2).
 
 ### F2: the same classes by outcome category
