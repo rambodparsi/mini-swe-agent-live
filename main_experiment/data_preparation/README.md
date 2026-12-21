@@ -51,7 +51,7 @@ ami-agent went through three steps on our server:
 | Step | Resolved | What changed |
 |---|---|---|
 | leaderboard (before evaluation) | 189/300 | submitter's machine; results file with problems in 19 tasks |
-| 1. first server run, official evaluator | 132/300 | 38 corrupt patches never applied; 55 patches changed the benchmark's test files. One task (trimesh-2363) has both problems, so 92 tasks are affected (37 + 54 + 1) |
+| 1. first server run, official evaluator | 132/300 | 38 corrupt patches never applied; 55 patches changed the benchmark's test files. One task has both problems. |
 | 2. problem tasks, swe-patch-evaluator | 49/92 changed tasks resolved (36 in step 1) | stripped blank lines restored; test-file changes that clash with `test_patch` dropped |
 | 3. final (step 2 for the 92 changed tasks, step 1 for the other 208) | **145/300** | +19 repaired patches, +2 with test files dropped, −8 that only passed ami-agent's own versions of the tests |
 
