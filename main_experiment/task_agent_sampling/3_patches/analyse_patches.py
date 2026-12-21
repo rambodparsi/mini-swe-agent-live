@@ -443,7 +443,7 @@ EXAMPLES = {
         ("reata__sqllineage-694", "mini × ami",
          "Both add `\"INSERT\"` to the keyword list of the sqlfluff parser (`extractors/create_insert.py`); only ami "
          "also adds it to `TARGET_TABLE_TOKENS` of the sqlparse parser (`handlers/target.py`), as gold does. With one edit missing, the pair is different "
-         "(similarity 0.67): ami passes and mini fails. Gold × ami is Type-1: gold's only extra is a comment on the "
+         "(similarity 0.67): ami passes and mini fails. Gold × ami is Type-1: gold's extras are only comments, one of them on the "
          "unchanged `\"OVERWRITE\",` line, which is no code change."),
         ("sympy__sympy-27462", "gold × mini",
          "Both fix the missing space after `not` in printed Python code: gold adds `' '` where `not` is printed, mini "
