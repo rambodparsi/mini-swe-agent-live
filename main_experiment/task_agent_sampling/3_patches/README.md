@@ -91,7 +91,7 @@ patches are identical.
 | [`T3_groups.csv`](tables/T3_groups.csv) | groups per outcome category |
 | [`T4_similarity_of_different_pairs.csv`](tables/T4_similarity_of_different_pairs.csv) | similarity bands of the "different" pairs, with medians |
 | [`T5_non_exact_identity_cases.csv`](tables/T5_non_exact_identity_cases.csv) | every Type-1, other-place, Type-2 and empty pair, for checking |
-| [`examples.md`](examples.md) | the changed lines of one or two real pairs per class, side by side |
+| [`examples.md`](examples.md) | each class explained by the literature, with one or two real pairs and what they show |
 
 ## How to read the figures
 

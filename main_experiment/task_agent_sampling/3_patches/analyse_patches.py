@@ -364,27 +364,113 @@ def figures(pairs: pd.DataFrame) -> None:
     plt.close(fig)
 
 
+ROY = "[Roy et al. 2009](https://doi.org/10.1016/j.scico.2009.02.007)"
+CLASS_NOTES = {
+    "exact": (
+        "The two diff files are the same text, character for character. This is the strictest notion of identity; "
+        "SWE-RL uses exact match with the oracle patch as a discrete reward in an ablation of its similarity reward "
+        "([Wei et al. 2025](https://arxiv.org/abs/2502.18449)). It is rare between an agent and gold, because the diff "
+        "text also holds hunk headers, line numbers and context lines, which depend on the file version and the tool."),
+    "Type-1": (
+        f"A Type-1 clone is code that is identical except for whitespace, layout and comments ({ROY}). Program repair "
+        "studies use the same rule to call a generated patch correct without running it: identical to the developer "
+        "patch after excluding whitespace, layout and comments "
+        "([Liu et al. 2020](https://doi.org/10.1145/3377811.3380338)); PatchDiff skips pairs that are syntactically "
+        "identical without comments before it generates differential tests "
+        "([Wang et al. 2026](https://doi.org/10.1145/3744916.3764576)). Here the change must "
+        "also be made in the same place, judged by its neighbour lines. In Python, indentation is syntax and is kept."),
+    "same change, other place": (
+        "The same Type-1 change, but next to other lines of the file. Madeiral & Durieux call identical changes made "
+        "in contexts that are not similar \"Type E\" change clones "
+        "([Madeiral & Durieux 2021](https://doi.org/10.1109/msr52588.2021.00064)). The place is judged by neighbour "
+        "lines, not line numbers, because diff tools place the same change differently "
+        "([Nugroho et al. 2020](https://doi.org/10.1007/s10664-019-09772-z)). The place can matter (an assignment "
+        "before or after the line that uses it), so this class does not count as identical."),
+    "Type-2": (
+        f"A Type-2 clone is structurally identical code that differs in identifiers, literals or types, besides "
+        f"whitespace, layout and comments ({ROY}; [Bellon et al. 2007](https://doi.org/10.1109/tse.2007.70725) (not "
+        "read in full)). Here string and number literals and names are replaced by placeholders; Python keywords stay. "
+        "One changed name or string can change what the code does, so this class is a near miss, not identical."),
+    "different": (
+        f"None of the above. This covers Type-3 clones (statements added, changed or removed) and Type-4 clones, code "
+        f"that does the same thing with a different text ({ROY}). Whether two different patches behave the same cannot "
+        "be decided from the text; that is what differential tests do "
+        "([Wang et al. 2026](https://doi.org/10.1145/3744916.3764576)). The similarity score is the "
+        "difflib.SequenceMatcher ratio that SWE-RL uses as its reward "
+        "([Wei et al. 2025](https://arxiv.org/abs/2502.18449)), here on the tokens of the changed code."),
+    "empty patch": (
+        "One of the two patches changes nothing. All empty patches are ami-agent's, after the normalization in "
+        "data_preparation; as in part 2, an empty patch counts as a failure."),
+    "no code change": (
+        "Neither patch changes a code file, only tests or documentation. No pair in this data falls here."),
+}
+EXAMPLES = {
+    "exact": [("keras-team__keras-20389", "mini × ami",
+               "Both agents change the exception type with the same one-line edit, and their diffs agree to the last "
+               "character, hunk header included.")],
+    "Type-1": [("keras-team__keras-20389", "gold × ami",
+                "The same edit as above, but gold's hunk header names another enclosing function "
+                "(`convert_revived_tensor`), most likely because gold's diff was made from a slightly different "
+                "version of the file. The change and its neighbour lines are the same, so the code change is "
+                "identical though the diff text is not."),
+               ("matplotlib__matplotlib-29486", "gold × mini",
+                "The same assignment. Gold wraps it over two lines with a backslash; mini writes it on one line and "
+                "adds a comment. Removing comments and layout leaves the same statement.")],
+    "same change, other place": [
+        ("matplotlib__matplotlib-29285", "gold × mini",
+         "Both add `ps = np.asarray(ps)`. Gold adds it after `n = len(ps)`, mini before it. Here the order does not "
+         "matter (`len` works on both) and both pass."),
+        ("reflex-dev__reflex-4266", "gold × mini",
+         "Both add the same config field and the same Next.js setting, but in other places: the field after "
+         "`bun_path` (gold) or after `timeout` (mini), and the setting after or before `trailingSlash`. Gold passes and "
+         "mini fails, which shows why the place is checked; the reason for the failure needs a look at the tests.")],
+    "Type-2": [
+        ("conan-io__conan-17366", "gold × ami",
+         "The same warning in the same place; only the value of `warn_tag` differs (`\"risk\"` vs "
+         "`\"options_conflict\"`). One literal is the whole difference, and both fail."),
+        ("privacyidea__privacyidea-4233", "gold × ami",
+         "The same two lines with another dictionary key: gold writes `\"link\"`, ami `\"otpauth\"`. The tests check "
+         "`detail.get(\"link\")`, so gold passes and ami fails.")],
+    "different": [
+        ("reata__sqllineage-694", "mini × ami",
+         "Both add `\"INSERT\"` to the keyword list of the extractor; only ami also adds it to the target table tokens "
+         "of the handler, as gold does. One edit is missing, so the pair is different (similarity 0.67); ami passes "
+         "and mini fails. Gold × ami is Type-1 here: gold also adds a comment to the unchanged `\"OVERWRITE\",` line, "
+         "which is no code change."),
+        ("sympy__sympy-27462", "gold × mini",
+         "Both fix the missing space after `not` in printed code: gold adds `' '` where the operator is printed, mini "
+         "puts the space into the operator table. No changed token is shared (similarity 0.0), yet both pass: a likely "
+         "Type-4 pair that only tests can confirm.")],
+    "empty patch": [("shapely__shapely-2255", "gold × ami",
+                     "Gold adds the same two-line guard to two functions; ami-agent's patch is empty after "
+                     "normalization. Only mini passes this task.")],
+}
+
+
 def show(patch: str, limit: int = 14) -> str:
-    lines = [l for l in patch.splitlines() if l[:1] in "+-" and not l.startswith(("+++", "---"))]
-    return "\n".join(lines[:limit] + ([f"... ({len(lines) - limit} more changed lines)"] if len(lines) > limit else []))
+    lines = [l for l in patch.splitlines()
+             if l[:1] in "+-@" and not l.startswith(("+++", "---"))]
+    return "\n".join(lines[:limit] + ([f"... ({len(lines) - limit} more lines)"] if len(lines) > limit else []))
 
 
 def examples(pairs: pd.DataFrame, patches: dict) -> None:
     out = ["# Examples of each class", "",
-           "Changed lines of both patches (up to 14 each), for checking the classes by eye. Generated by "
-           "`analyse_patches.py`.", ""]
+           "Each class with its meaning in the literature and real pairs from our data. Patches show hunk headers and "
+           "changed lines (up to 14 lines each). All pairs of a class are listed in "
+           "[tables/T5_non_exact_identity_cases.csv](tables/T5_non_exact_identity_cases.csv) and "
+           "[tables/pairs.csv](tables/pairs.csv). Generated by `analyse_patches.py`.", ""]
+    index = pairs.set_index(["instance_id", "pair"])
     for c in CLASSES:
-        sub = pairs[pairs["class"] == c].sort_values("instance_id")
-        if sub.empty:
-            continue
-        out += [f"## {c} ({len(sub)} pairs)", ""]
-        picks = sub.groupby("pair").head(1).head(2)
-        for _, r in picks.iterrows():
-            a, b = r.pair.split(" × ")
+        out += [f"## {c} ({int((pairs['class'] == c).sum())} pairs)", "", CLASS_NOTES[c], ""]
+        for task, pair, note in EXAMPLES.get(c, []):
+            r = index.loc[(task, pair)]
+            if r["class"] != c:
+                print(f"warning: {task} {pair} is now {r['class']}, not {c}")
+            a, b = pair.split(" × ")
             sim = "" if pd.isna(r.similarity) else f", similarity {r.similarity}"
-            out += [f"### {r.instance_id}: {r.pair} ({r.category}{sim})", "", f"**{a}**", "", "```diff",
-                    show(patches[r.instance_id][a]) or "(empty)", "```", "", f"**{b}**", "", "```diff",
-                    show(patches[r.instance_id][b]) or "(empty)", "```", ""]
+            out += [f"### {task}: {pair} ({r.category}{sim})", "", note, "", f"**{a}**", "", "```diff",
+                    show(patches[task][a]) or "(empty)", "```", "", f"**{b}**", "", "```diff",
+                    show(patches[task][b]) or "(empty)", "```", ""]
     (HERE / "examples.md").write_text("\n".join(out))
 
 
