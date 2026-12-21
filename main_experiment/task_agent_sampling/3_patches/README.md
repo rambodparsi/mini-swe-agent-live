@@ -53,9 +53,10 @@ The classes are tested in this order, and a pair gets the first that fits.
   string literals.
   - Comments are removed in Python, YAML, TOML, INI, CFG and shell files, but not in JSON or other files.
   - **Docstrings stay:** in Python they are string literals, not comments.
-- **Whitespace and layout:** all whitespace is removed and lines that become empty are dropped. The removed lines of
-  a block are joined into one string, and so are its added lines, so a statement wrapped over several lines equals
-  the same statement on one line.
+- **Whitespace and layout:** all whitespace outside string literals is removed (inside a string it is data, as in
+  `'not '` in sympy-27462), and lines that become empty are dropped. The removed lines of a block are joined into one
+  string, and so are its added lines, so a statement wrapped over several lines equals the same statement on one
+  line.
 - **Python indentation is kept:** in Python, indentation is syntax, so each line keeps its indentation width. The
   exception is continuation lines (inside open brackets or after a `\`), whose indentation is free. Without this, encode/starlette-2812
   came out identical for mini and ami, although mini raises the exception inside the inner function and ami outside
@@ -91,7 +92,7 @@ patches are identical.
 | [`T3_groups.csv`](tables/T3_groups.csv) | groups per outcome category |
 | [`T4_similarity_of_different_pairs.csv`](tables/T4_similarity_of_different_pairs.csv) | similarity bands of the "different" pairs, with medians |
 | [`T5_non_exact_identity_cases.csv`](tables/T5_non_exact_identity_cases.csv) | every Type-1, other-place, Type-2 and empty pair, for checking |
-| [`examples.md`](examples.md) | each class explained by the literature, with one or two real pairs and what they show |
+| [`examples.md`](examples.md) | each class explained by the literature, with one or two real pairs (full hunks with context) and what the comparison sees after normalization |
 
 ## How to read the figures
 
@@ -162,22 +163,22 @@ number of tasks in the category.
 
 | similarity | gold × mini | gold × ami | mini × ami |
 |---|---|---|---|
-| 0–0.25 | 102 | 73 | 87 |
-| 0.25–0.5 | 72 | 64 | 71 |
-| 0.5–0.75 | 60 | 47 | 54 |
-| 0.75–0.9 | 15 | 22 | 16 |
-| 0.9–1 | 8 | 15 | 8 |
-| median | 0.35 | 0.37 | 0.35 |
+| 0–0.25 | 102 | 74 | 89 |
+| 0.25–0.5 | 76 | 65 | 69 |
+| 0.5–0.75 | 55 | 43 | 54 |
+| 0.75–0.9 | 16 | 24 | 17 |
+| 0.9–1 | 8 | 15 | 7 |
+| median | 0.35 | 0.37 | 0.34 |
 
 *How to read:* the token similarity of the changed code (0 = nothing in common, 1 = the same tokens in the same
 order) for the pairs classed "different". Most different pairs are clearly different (median about 0.35). 28 of
-the 31 pairs above 0.9 still have the same test outcome.
+the 30 pairs above 0.9 still have the same test outcome.
 
 ### What this means for the next step
 
 - **The 72 identical pairs need no differential tests:** the same code cannot behave differently. They can be
   labelled equivalent statically (CPE level of identical code).
-- **The 18 near misses and the 31 different pairs with similarity above 0.9 are the cases to test first.** A few tokens
+- **The 18 near misses and the 30 different pairs with similarity above 0.9 are the cases to test first.** A few tokens
   decide the outcome in 5 of the 18.
 - **Sampling (part 4) should flag the groups**, so that a stratum is not filled with copies of the gold patch; this
   matters most for "ami only", where 14 of 53 tasks are gold's fix.
