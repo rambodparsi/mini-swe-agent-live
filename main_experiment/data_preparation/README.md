@@ -69,6 +69,14 @@ Details: [`after_evaluation/README.md`](after_evaluation/README.md).
 | [`before_evaluation/`](before_evaluation/README.md) | the original patches and results of the three runs, the ami-agent problem list, and the input and command for evaluating ami-agent on our server |
 | [`after_evaluation/`](after_evaluation/README.md) | gold and mini-SWE-agent unchanged; ami-agent in three steps: first server run, problem tasks with the swe-patch-evaluator, final results |
 
-`build_before_evaluation.py` rebuilds `before_evaluation/` from `agent_runs/`; `analyse_first_server_run.py` builds
+| File | Content |
+|---|---|
+| [`patches_before_evaluation.csv`](patches_before_evaluation.csv) | one row per task: gold, mini-SWE-agent and ami-agent patch and whether it resolved the task; ami-agent's published patch and leaderboard result |
+| [`patches_after_evaluation.csv`](patches_after_evaluation.csv) | the same, with ami-agent's normalized patch (as evaluated on our server) and its final result |
+
+Columns: `instance_id, gold_patch, gold_resolved, mini_patch, mini_resolved, ami_patch, ami_resolved`. Gold and
+mini-SWE-agent are identical in both files.
+
+`build_patch_tables.py` builds the two CSV files; `build_before_evaluation.py` rebuilds `before_evaluation/` from `agent_runs/`; `analyse_first_server_run.py` builds
 the cause table of the first server run; `build_final_ami_results.py` builds the final ami-agent results (all from the
 repository root).
