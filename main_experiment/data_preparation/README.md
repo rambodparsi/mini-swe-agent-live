@@ -29,9 +29,38 @@ It also resolves 15 tasks whose gold patch fails on our server. Full task IDs an
 [`before_evaluation/README.md`](before_evaluation/README.md) and
 [`before_evaluation/ami_problems.csv`](before_evaluation/ami_problems.csv).
 
-To compare the agents under one evaluation, **all 300 ami-agent patches are re-evaluated on our server** with the
+To compare the agents under one evaluation, **all 300 ami-agent patches were re-evaluated on our server** with the
 same evaluator. This removes the evaluation differences, but not the prompt difference: ami-agent's prompt contained
 the failing-test names for almost every task and hints for about two thirds of them.
+
+## Before and after evaluation
+
+| Run | Before evaluation (`before_evaluation/`) | After evaluation (`after_evaluation/`) | Change |
+|---|---|---|---|
+| gold patch | 274/300, our server | **274/300**, our server, unchanged | none |
+| mini-SWE-agent | 123/300 (122/274), our server | **123/300** (122/274), our server, unchanged | none |
+| ami-agent | 189/300 (174/274), leaderboard | **145/300** (145/274), our server, normalized patches | −44 |
+
+The numbers in brackets count only the 274 tasks whose gold patch passes on our server.
+
+Gold and mini-SWE-agent were not run again. Their results come from our server already, and the swe-patch-evaluator's
+normalization changes none of their patches.
+
+ami-agent went through three steps on our server:
+
+| Step | Resolved | What changed |
+|---|---|---|
+| leaderboard (before evaluation) | 189/300 | submitter's machine; results file with problems in 19 tasks |
+| 1. first server run, official evaluator | 132/300 | 38 corrupt patches never applied; 55 patches changed the benchmark's test files |
+| 2. problem tasks, swe-patch-evaluator | 49/92 changed tasks resolved (36 in step 1) | stripped blank lines restored; test-file changes that clash with `test_patch` dropped |
+| 3. final (step 2 for the 92 changed tasks, step 1 for the other 208) | **145/300** | +19 repaired patches, +2 with test files dropped, −8 that only passed ami-agent's own versions of the tests |
+
+Most of the gap to the leaderboard comes from three groups:
+- 15 tasks whose gold patch also fails on our server (environment);
+- the 8 tasks where ami-agent had overwritten the benchmark's FAIL_TO_PASS tests with its own;
+- tasks that fail the benchmark's tests on our server with the patch applied.
+
+Details: [`after_evaluation/README.md`](after_evaluation/README.md).
 
 ## Folders
 
