@@ -16,9 +16,11 @@ These are part 2's four categories with "mini only" and "ami only" merged into "
 
 ```bash
 python main_experiment/task_agent_sampling/4_samples/sample_selection_process/build_outcome_classes.py      # from the repository root
+python main_experiment/task_agent_sampling/4_samples/sample_selection_process/filter_tasks.py
 ```
 
-The script makes every CSV, table and plot in this folder. It reads `2_agents/tables/tasks_agents.csv` and
+The two scripts make every CSV, table and plot in this folder; run them in this order. `build_outcome_classes.py`
+reads `2_agents/tables/tasks_agents.csv` and
 `4_samples/sample_pool/all_tasks_by_classes.csv`, so run the sample pool first if part 3 changed. It needs pandas and
 matplotlib.
 
@@ -34,6 +36,9 @@ matplotlib.
 | `tables/T6_identical_groups.csv` | groups of identical patches per outcome class |
 | `tables/T7_pairs_for_test_generation.csv` | pairs left for differential test generation, by the outcome of their two patches |
 | `figures/F1` to `F5` | plots of T1, T3, T5, T6 and T7 |
+| `filtered_tasks.csv` | the tasks left for sampling after the filters (`filter_tasks.py`) |
+| `tables/T8_filters.csv` | tasks left after each filter, per outcome class (`filter_tasks.py`) |
+| `figures/F6_filters.png` | the tasks left for sampling per outcome class (`filter_tasks.py`) |
 
 ### Columns of the task files
 
@@ -138,3 +143,38 @@ ami-agent patch.
 - **Hold fix size fixed across classes** (sample within the same size bands) and **cap tasks per repository**
   (conan, cfn-lint).
 - **Leave out the 90 exact, Type-1 and empty-patch pairs**, and draw from the 732 pairs left.
+
+## Filters before sampling
+
+The tasks to sample from are those left after four filters, applied in this order by `filter_tasks.py`. The result
+is [`filtered_tasks.csv`](filtered_tasks.csv): the columns of `all_tasks_by_outcome.csv` plus `ami_reason`, ami-agent's
+evaluation result.
+
+| Filter | Drops tasks where | Why |
+|---|---|---|
+| 1. all three patches identical | gold, mini and ami are all identical (exact or Type-1) | no pair of the task can behave differently, so it gives nothing to test. Tasks where only two patches are identical stay |
+| 2. empty patch | ami-agent's patch is empty | one side of two pairs is the unchanged repository |
+| 3. environment failure | ami-agent's evaluation failed because no tests ran or the patch did not apply | the failure says nothing about the fix; mini-SWE-agent's evaluation has no such errors |
+| 4. no Python change | the gold patch changes no `.py` file | the fix is in configuration or data files, outside the code that tests exercise |
+
+Fix size is not filtered: tasks of every size stay.
+
+![F6](figures/F6_filters.png)
+
+*How to read:* the grey bar is the class before the filters, the blue bar the tasks left for sampling.
+
+| Step | Both pass | One passes (mini / ami) | None pass | All |
+|---|---|---|---|---|
+| all gold-passing tasks | 92 | 83 (30 / 53) | 99 | 274 |
+| without all three patches identical | 86 | 83 (30 / 53) | 99 | 268 |
+| without empty patch | 86 | 80 (27 / 53) | 93 | 259 |
+| without environment failure | 86 | 79 (26 / 53) | 92 | 257 |
+| without no Python change | 84 | 78 (26 / 52) | 92 | 254 |
+
+- **254 tasks are left: 84 both pass, 78 one passes (26 mini, 52 ami) and 92 none pass**, from 43, 41 and 37
+  repositories.
+- **The filters remove few tasks (20 of 274)**, so the classes keep their shape. The median gold fix is still
+  10 lines in "both pass", 19.5 in "one passes" and 40 in "none pass".
+- **53 kept tasks have two identical patches** (33 `{gold, ami} {mini}`, 15 `{mini, ami} {gold}`,
+  5 `{gold, mini} {ami}`). In these tasks the identical pair needs no differential test generation; the other two
+  pairs do.
