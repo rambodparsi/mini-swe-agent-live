@@ -99,7 +99,8 @@ PIPELINE = [
     ("3 · Baseline runs", "Docker", [("doc", "patches/, pairs.csv"), ("doc", "static_pairs.csv, changed_functions.csv"),
                                     ("field", "docker_image, test_cmds, rebuild_cmds, log_parser"),
                                     ("field", "test_patch, FAIL_TO_PASS, PASS_TO_PASS (3a)")],
-     ["benchmark.csv", "roles.csv", "targets.csv", "devsuite/", "developer_differences.csv"]),
+     ["benchmark.csv", "roles.csv", "targets.csv", "devsuite/", "developer_differences.csv",
+                                    "benchmark_tests.csv"]),
     ("4 · Generate", "Docker + LLM", [("doc", "patches/, pairs.csv, targets.csv, devsuite/"),
                                      ("field", "docker_image, test_cmds, rebuild_cmds"),
                                      ("given", "prompt templates"), ("llm", "LLM agent")],
@@ -146,6 +147,7 @@ ARTIFACTS = [
     ("patches/", 0, [1, 2, 3, 4]), ("pairs.csv", 0, [1, 2, 3, 4]), ("static_pairs.csv", 1, [2]),
     ("changed_functions.csv", 1, [2]), ("benchmark.csv", 2, []), ("roles.csv", 2, [4]),
     ("targets.csv", 2, [3, 4]), ("devsuite/", 2, [3]), ("developer_differences.csv", 2, []),
+    ("benchmark_tests.csv", 2, []),
     ("generation/", 3, [4]), ("runs.csv", 3, []),
     ("tests.csv", 4, []), ("coverage.csv", 4, []), ("pair_results.csv", 4, []),
 ]
@@ -215,13 +217,14 @@ STAGES = {
          "without test_patch",
          "Targets: the public entry points through which developer tests reach a function changed by either "
          "patch; at most 10, shortest traces first",
-         "Developer tests whose outcome differs between Patch 1 and Patch 2 are recorded and not used as examples"],
+         "Record developer tests whose outcome differs between Patch 1 and Patch 2, and benchmark tests that exist at "
+         "the base commit"],
         [("benchmark.csv", ["instance_id, patch, passed, failed_tests"]),
          ("roles.csv", ["instance_id, pair, role, outcome_class"]),
          ("targets.csv", ["instance_id, pair, rank, file, function, patch, trace_length"]),
-         ("devsuite/<instance_id>/", ["example tests and traces, from tests with equal outcomes under both "
-                                      "patches"]),
-         ("developer_differences.csv", ["instance_id, pair, test, outcome_patch_1, outcome_patch_2"])]),
+         ("devsuite/<instance_id>/", ["example tests and their shortest traces per target"]),
+         ("developer_differences.csv", ["instance_id, pair, test, outcome_base, outcome_patch_1, outcome_patch_2"]),
+         ("benchmark_tests.csv", ["instance_id, test, list, exists_at_base"])]),
     "F6_generate": (
         "4 · Generate", "Docker + LLM",
         [("doc", "patches/, pairs.csv", ["from stage 1"]),
@@ -243,12 +246,12 @@ STAGES = {
          ("doc", "patches/, pairs.csv", ["from stage 1"]),
          ("doc", "roles.csv, targets.csv", ["from stage 3"]),
          ("field", "Dataset", ["docker_image, test_cmds, rebuild_cmds"])],
-        ["Fresh containers: each test file runs 5 times under base, Patch 1 and Patch 2",
-         "A test is stable when its 5 outcomes under a version are equal; it differs when it is stable under "
+        ["Fresh containers: each test file runs 10 times under base, Patch 1 and Patch 2",
+         "A test is stable when its 10 outcomes under a version are equal; it differs when it is stable under "
          "both patches with different outcomes",
-         "Each differing test is checked against the validity rules V1–V3 and marked if message-only",
+         "Each differing test is checked against V1–V3 and marked if presentation-only; each test is matched to the most similar developer test",
          "Each test is traced to record the targets it reaches; each pair receives one result (Figure 9)"],
-        [("tests.csv", ["instance_id, pair, test, outcomes per version, stable, differs, flags"]),
+        [("tests.csv", ["instance_id, pair, test, outcomes per version, stable, differs, flags, marks, similar_developer_test"]),
          ("coverage.csv", ["instance_id, pair, target, reached"]),
          ("pair_results.csv", ["instance_id, pair, role, result, reason"])]),
 }
@@ -318,7 +321,7 @@ def generation_container():
     ax.add_patch(Rectangle((7.6, 2.2), 2.9, 2.75, facecolor="#fef2f2", edgecolor="#b91c1c", linestyle=(0, (4, 3))))
     ax.text(7.75, 2.45, "Not given to the agent", fontsize=9.5, fontweight="bold", va="center", color="#7f1d1d")
     for i, line in enumerate(["test_patch", "FAIL_TO_PASS, PASS_TO_PASS", "problem_statement (issue text)",
-                              "which patch is gold", "which patch passes", "developer tests that differ",
+                              "which patch is gold", "which patch passes", "which developer tests differ",
                               "git history after the base commit"]):
         ax.text(7.75, 2.8 + 0.3 * i, "×  " + line, fontsize=8.5, va="center", color="#7f1d1d")
     fig.savefig(FIGURES / "F8_generation_container.png", dpi=200)
