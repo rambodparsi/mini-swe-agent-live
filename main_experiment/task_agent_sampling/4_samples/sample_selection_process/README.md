@@ -131,35 +131,9 @@ ami-agent patch.
   3 of 99 in "none pass".
 - **14 of ami's 53 "one passes" wins (26%) are gold's fix**, against 2 of mini's 30.
 
-### F5: pairs left for differential test generation
-
-![F5](figures/F5_pairs_for_test_generation.png)
-
-*How to read:* one bar per outcome class, counting the pairs that are left after exact, Type-1 and empty-patch pairs
-are removed (in brackets: pairs left of all pairs in the class). Colours say whether both patches of a pair pass,
-one passes, or both fail.
-
-| Outcome class | Pairs left | Both patches pass | One passes, one fails | Both patches fail |
-|---|---|---|---|---|
-| both pass | 223 of 276 | 223 | 0 | 0 |
-| one passes | 227 of 249 | 67 | 160 | 0 |
-| none pass | 282 of 297 | 0 | 192 | 90 |
-| **all** | **732 of 822** | **290** | **352** | **90** |
-
-- **"Both pass" loses the most pairs (53 of 276)**, because most identical patches are there. It still has 223 pairs.
-- **The outcome class decides what kind of pair can be sampled:**
-  - two passing patches come from "both pass" and from gold × the passing agent in "one passes";
-  - one passing and one failing patch come from "one passes" and from gold × agent in "none pass";
-  - two failing patches come only from mini × ami in "none pass".
-- **What a differential test means differs by kind.**
-  - For two passing patches, a test that tells them apart finds a behaviour the benchmark tests miss.
-  - For one passing and one failing patch, the benchmark tests already tell them apart, so these pairs check whether
-    generated tests find a known difference.
-  - For two failing patches, a test compares two wrong fixes.
-
 ### What this means for sampling
 
-- **Stratify by outcome class and by kind of pair**, since the meaning of a differential test depends on both.
+- **Stratify by outcome class.**
 - **Balance mini and ami inside "one passes"** (30 against 53 tasks).
 - **Hold fix size fixed across classes** (sample within the same size bands) and **cap tasks per repository**
   (conan, cfn-lint).
