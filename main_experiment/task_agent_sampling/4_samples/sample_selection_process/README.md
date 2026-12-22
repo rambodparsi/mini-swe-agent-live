@@ -155,7 +155,7 @@ evaluation result.
 | 1. all three patches identical | gold, mini and ami are all identical (exact or Type-1) | no pair of the task can behave differently, so it gives nothing to test. Tasks where only two patches are identical stay |
 | 2. empty patch | ami-agent's patch is empty | one side of two pairs is the unchanged repository |
 | 3. environment failure | ami-agent's evaluation failed because no tests ran or the patch did not apply | the failure says nothing about the fix; mini-SWE-agent's evaluation has no such errors |
-| 4. no Python change | the gold patch changes no `.py` file | the fix changes only data or configuration files (all three are cfn-lint tasks), while the patch comparison and test generation are about Python code |
+| 4. no Python change | the gold patch changes no `.py` file | the fix changes only data files (all three are cfn-lint tasks; see the note below), so differential test generation has no Python function to target |
 
 **Note on filter 4.** The three tasks it removes are all from cfn-lint:
 - aws-cloudformation__cfn-lint-3767 (both pass);
@@ -172,8 +172,8 @@ those JSON files and no Python code:
 - In cfn-lint-3982, duplicate statement ids (`Sid`) were not reported. Gold adds `"uniqueKeys": ["Sid"]` to
   `iam/policy_identity.json` and `iam/policy_resource.json`.
 
-The patch comparison of part 3 and the differential test generation both work on Python code, so these tasks give
-them nothing to compare or test.
+Differential test generation writes tests that call a changed Python function. These patches change no function,
+only schema data, so they give the generator no target to test.
 
 Fix size is not filtered: tasks of every size stay.
 
