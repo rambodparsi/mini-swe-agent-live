@@ -157,6 +157,24 @@ evaluation result.
 | 3. environment failure | ami-agent's evaluation failed because no tests ran or the patch did not apply | the failure says nothing about the fix; mini-SWE-agent's evaluation has no such errors |
 | 4. no Python change | the gold patch changes no `.py` file | the fix changes only data or configuration files (all three are cfn-lint tasks), while the patch comparison and test generation are about Python code |
 
+**Note on filter 4.** The three tasks it removes are all from cfn-lint:
+- aws-cloudformation__cfn-lint-3767 (both pass);
+- aws-cloudformation__cfn-lint-3779 (one passes, ami);
+- aws-cloudformation__cfn-lint-3982 (both pass).
+
+cfn-lint checks CloudFormation templates partly against JSON schemas that ship with the package as data files, under
+`src/cfnlint/data/schemas/`. In these three tasks the bug was in the IAM policy schemas, so the gold patch edits only
+those JSON files and no Python code:
+- In cfn-lint-3767, the linter missed an invalid condition operator. Gold adds `"additionalProperties": false` to the
+  `Condition` object in `iam/policy.json`.
+- In cfn-lint-3779, that stricter schema rejected a valid operator, `StringEqualsIfExists`. Gold rewrites the
+  `Condition` patterns in the same file.
+- In cfn-lint-3982, duplicate statement ids (`Sid`) were not reported. Gold adds `"uniqueKeys": ["Sid"]` to
+  `iam/policy_identity.json` and `iam/policy_resource.json`.
+
+The patch comparison of part 3 and the differential test generation both work on Python code, so these tasks give
+them nothing to compare or test.
+
 Fix size is not filtered: tasks of every size stay.
 
 ![F6](figures/F6_filters.png)
