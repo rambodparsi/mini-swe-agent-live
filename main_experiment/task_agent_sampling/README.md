@@ -7,43 +7,11 @@ folder's README explains the results.
 
 ## Sampling overview
 
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
-flowchart TD
-    A["<b>Start: 300 tasks</b><br/>All tasks of SWE-bench-Live lite."] -->|"The gold patch fails on our server for 26 tasks; they leave."| B
+![Sampling overview](figures/sampling_overview.png)
 
-    subgraph P1["Parts 1–2: the tasks and the agents"]
-        B["<b>274 gold-passing tasks</b><br/>These tasks come from 66 repositories.<br/>ami-agent passes 145 of them and mini-SWE-agent 122."]
-    end
-
-    B --> C
-
-    subgraph P3["Part 3: are the patches identical?"]
-        C["<b>822 patch pairs</b><br/>Each task gives three pairs: gold × mini, gold × ami and mini × ami.<br/>Each pair is compared as text and gets one class:<br/>exact, Type-1, same change in another place, Type-2, different or empty patch.<br/>72 pairs are identical (exact or Type-1) and cannot behave differently."]
-    end
-
-    C --> D
-
-    subgraph P4["Part 4: outcome classes and filters"]
-        D["<b>Three outcome classes</b><br/>Both agents pass: 92 tasks.<br/>Exactly one agent passes: 83 tasks.<br/>No agent passes: 99 tasks."]
-        D --> F["<b>Four filters remove 20 tasks</b><br/>All three patches are identical, so nothing can differ: 6 tasks.<br/>ami-agent's patch is empty: 9 tasks.<br/>ami-agent failed for an environment reason, not a wrong fix: 2 tasks.<br/>The gold patch changes no Python file: 3 tasks."]
-        F --> G["<b>254 tasks are left to sample from</b><br/>Both pass: 84 tasks.<br/>One passes: 78 tasks (26 where only mini passes, 52 where only ami passes).<br/>None pass: 92 tasks."]
-    end
-
-    G --> H
-
-    subgraph P5["Part 5: stratified, balanced sampling with seed 0"]
-        H["<b>Step 1: strata</b><br/>Each outcome class gets 10 tasks.<br/>In 'one passes', 5 tasks come from mini's wins and 5 from ami's wins."]
-        H --> I["<b>Step 2: four cells inside each class</b><br/>Fix scope: the gold patch changes one function or several.<br/>Benchmark test strength: the task has one FAIL_TO_PASS test or several.<br/>Every class gets the same mix: 5 + 5 on each criterion."]
-        I --> J["<b>Step 3: random draw inside each cell</b><br/>Tasks are taken in a random order given by the seed.<br/>A task is skipped if its repository is already in the same class.<br/>The draw runs once; nothing is redrawn."]
-    end
-
-    J --> K["<b>Result: 30 tasks and 90 patch pairs</b><br/>8 pairs are identical and serve as negative controls.<br/>6 pairs are Type-2 near misses and 76 pairs are different.<br/>The tasks come from 24 repositories."]
-    K --> L["<b>Next: differential test generation</b><br/>Tests are generated for the pairs of the 30 tasks."]
-```
-
-*How to read:* read from top to bottom. Each box is one step and says how many tasks or pairs it has; the text on an
-arrow says what leaves at that step. Each yellow group is one folder of this part (see the table below).
+*How to read:* read from top to bottom. Each box is one step, with its part of this folder in the title; the italic
+text beside an arrow says how many tasks leave at that step. The diagram is drawn by
+[`make_overview.py`](make_overview.py).
 
 ## Folders
 
