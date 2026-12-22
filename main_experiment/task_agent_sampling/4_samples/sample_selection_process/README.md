@@ -155,7 +155,7 @@ evaluation result.
 | 1. all three patches identical | gold, mini and ami are all identical (exact or Type-1) | no pair of the task can behave differently, so it gives nothing to test. Tasks where only two patches are identical stay |
 | 2. empty patch | ami-agent's patch is empty | one side of two pairs is the unchanged repository |
 | 3. environment failure | ami-agent's evaluation failed because no tests ran or the patch did not apply | the failure says nothing about the fix; mini-SWE-agent's evaluation has no such errors |
-| 4. no Python change | the gold patch changes no `.py` file | the fix is in configuration or data files, outside the code that tests exercise |
+| 4. no Python change | the gold patch changes no `.py` file | the fix changes only data or configuration files (all three are cfn-lint tasks), while the patch comparison and test generation are about Python code |
 
 Fix size is not filtered: tasks of every size stay.
 
