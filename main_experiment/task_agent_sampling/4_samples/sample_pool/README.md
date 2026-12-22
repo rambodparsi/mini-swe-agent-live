@@ -3,13 +3,23 @@
 The pool for sampling patch pairs: one CSV per patch class from [part 3](../../3_patches/README.md), covering the
 274 gold-passing tasks and their three pairs (gold × mini, gold × ami, mini × ami).
 
+## How to run
+
 ```bash
 python main_experiment/task_agent_sampling/4_samples/sample_pool/build_sample_pool.py      # from the repository root
 ```
 
-It reads `3_patches/tables/pairs.csv`, so rerun it whenever part 3 changes.
+The script makes every CSV and plot in this folder. It reads part 3's `tables/pairs.csv` and `tables/tasks_groups.csv`,
+so rerun it whenever part 3 changes. It needs pandas and matplotlib.
 
-## Files
+| Output | Content |
+|---|---|
+| `<class>.csv` (6 files) | one file per patch class: the tasks with a pair of that class, and which patches form it |
+| `all_tasks_by_classes.csv` | all 274 tasks: the class of each of the three pairs and the groups of identical patches |
+| `figures/pool_sizes.png` | pairs and tasks per class, and whether the class goes to differential tests |
+| `figures/identical_groups.png` | tasks per group of identical patches |
+
+## Files per class
 
 | File | Class | Tasks | Pairs | Differential tests |
 |---|---|---|---|---|
@@ -22,25 +32,20 @@ It reads `3_patches/tables/pairs.csv`, so rerun it whenever part 3 changes.
 
 The class "no code change" has no pairs, so it has no file.
 
-[`all_tasks_by_classes.csv`](all_tasks_by_classes.csv) has all 274 tasks in one table: the class of each pair
-(`gold_x_mini`, `gold_x_ami`, `mini_x_ami`) and `identical_groups`, the patches that are identical (exact or Type-1).
-For example, `{gold, ami} {mini}` means gold and ami are identical and mini differs; `all different` means no two
-patches are identical.
+![Pool sizes](figures/pool_sizes.png)
 
-![Identical groups](identical_groups.png)
+*How to read:* one bar per class. The left panel counts pairs (822 = 274 tasks × 3 pairs); the right panel counts
+tasks with at least one pair of the class, so a task can be counted in several classes. Blue classes go to
+differential tests, grey ones do not.
 
-*How to read:* one bar per value of `identical_groups`, as task counts and shares of the 274 tasks. Patches in the
-same braces are identical. For example, `{gold, ami} {mini}` means ami's patch is identical to gold's and mini's
-patch differs. In 214 tasks (78%), no two patches are identical. In 60 tasks, at least one pair is identical and
-needs no differential test.
-
-- **Excluded from differential testing (90 pairs):** exact and Type-1 pairs cannot behave differently. Empty-patch
-  pairs would only test "fix vs no fix", which the benchmark's FAIL_TO_PASS tests already do.
+- **Excluded from differential testing (90 pairs):**
+  - Exact and Type-1 pairs cannot behave differently.
+  - Empty-patch pairs would only test "fix vs no fix", which the benchmark's FAIL_TO_PASS tests already do.
 - **Kept (732 pairs):** same change in another place, Type-2 and different.
 - **Near misses first:** the 18 pairs in "same change, other place" and Type-2 are few, and a single token or place
   decides some of their outcomes (see [part 3 examples](../../3_patches/examples.md)).
 
-## How to read a file
+### How to read a class file
 
 Each row is a task, with the columns `task_id`, `gold`, `mini` and `ami`. A patch's cell names the other patch or
 patches it forms a pair of this class with. An empty cell means the patch is in no pair of this class.
@@ -55,6 +60,23 @@ patches it forms a pair of this class with. An empty cell means the patch is in 
 A task can appear in more than one file, because its three pairs can fall into different classes. For example, a
 task whose gold × ami pair is Type-1 shows up in `type1.csv` (gold and ami) and in `different.csv` (gold × mini and
 mini × ami).
+
+## All tasks in one table
+
+[`all_tasks_by_classes.csv`](all_tasks_by_classes.csv) has all 274 tasks: the class of each pair (`gold_x_mini`,
+`gold_x_ami`, `mini_x_ami`) and `identical_groups`, the patches that are identical (exact or Type-1).
+
+| task_id | gold_x_mini | gold_x_ami | mini_x_ami | identical_groups |
+|---|---|---|---|---|
+| matplotlib__matplotlib-29285 | same change, other place | same change, other place | exact | {mini, ami} {gold} |
+| conan-io__conan-17366 | different | Type-2 | different | all different |
+
+![Identical groups](figures/identical_groups.png)
+
+*How to read:* one bar per value of `identical_groups`, as task counts and shares of the 274 tasks. Patches in the
+same braces are identical. For example, `{gold, ami} {mini}` means ami's patch is identical to gold's and mini's
+patch differs. In 214 tasks (78%), no two patches are identical. In 60 tasks, at least one pair is identical and
+needs no differential test.
 
 The outcome category of a task (both pass, mini only, ami only, both fail) is in
 [`2_agents/tables/tasks_agents.csv`](../../2_agents/tables/tasks_agents.csv).
