@@ -218,13 +218,15 @@ STAGES = {
         "4 · Generate", "Docker + LLM",
         [("doc", "pairs.csv, patches/", ["from stage 1"]),
          ("doc", "targets.csv, devsuite/", ["from stage 3"]),
-         ("given", "Prompt templates", ["PatchDiff's prompts with our additions"]),
+         ("given", "Prompt templates", ["prompt adapted from PatchDiff, versioned"]),
          ("llm", "LLM agent", ["mini-SWE-agent with gpt-6.1-sol"])],
         ["The agent works in a container with the base commit, both patched copies and difftest (Figure 8)",
          "It receives the targets, both patches, example tests and traces",
-         "It writes tests, runs them under both patches with difftest and revises them",
-         "It ends with /work/test_diff.py or NO_DIFFERENCE_FOUND and a reason"],
-        [("generation/<instance_id>/<pair>/", ["prompt.txt, test_diff.py, trajectory.json"]),
+         "It first writes an analysis of where the two patches differ",
+         "It writes tests, runs them under base, Patch 1 and Patch 2 with difftest and revises them",
+         "It ends with test_diff.py and a report per target, or NO_DIFFERENCE_FOUND and a reason"],
+        [("generation/<instance_id>/<pair>/", ["prompt.txt, analysis.md, test_diff.py, target_report.json, "
+                                                "trajectory.json"]),
          ("runs.csv", ["instance_id, pair, verdict, steps, cost, seconds, prompt_version"])]),
     "F7_validate": (
         "5 · Validate", "Docker",
@@ -280,12 +282,12 @@ def stage_figure(name: str):
 
 
 def generation_container():
-    fig, ax = figure(10.8, 4.9)
+    fig, ax = figure(10.8, 5.1)
     shape(ax, "container", 0.3, 0.3, 6.7, 4.3)
     ax.text(0.45, 0.5, "Docker container of one pair (stage 4)", va="center", fontsize=9, style="italic",
             color=MUTED)
-    folders = [("/testbed", "base commit, untouched"), ("/patch1", "copy with Patch 1 applied"),
-               ("/patch2", "copy with Patch 2 applied"), ("/work", "the agent's files, test_diff.py")]
+    folders = [("/testbed", "base commit, read-only"), ("/patch1", "Patch 1 applied, read-only"),
+               ("/patch2", "Patch 2 applied, read-only"), ("/work", "analysis, tests, target report")]
     for i, (t, body) in enumerate(folders):
         x, y = 0.6 + (i % 2) * 3.15, 0.8 + (i // 2) * 1.0
         ax.add_patch(Rectangle((x, y), 2.9, 0.78, facecolor="white", edgecolor=EDGE))
@@ -294,19 +296,19 @@ def generation_container():
     shape(ax, "stage", 0.6, 2.9, 6.05, 1.45)
     ax.text(0.75, 3.15, "difftest [FILE]", fontsize=9.5, fontweight="bold", family="monospace", va="center",
             color=INK)
-    for i, line in enumerate(["copies FILE into the repository's test directory, runs it with the task's test",
-                              "command once with Patch 1 and once with Patch 2 applied, and shows the outcome",
-                              "of each test under both patches"]):
+    for i, line in enumerate(["runs FILE with the task's test command in fresh copies of base, Patch 1",
+                              "and Patch 2, and shows each test's outcome under the three versions",
+                              "together with warnings for the validity rules V1–V3"]):
         ax.text(0.75, 3.5 + LINE * i, line, fontsize=8.5, va="center", color=INK)
     shape(ax, "llm", 7.6, 0.85, 2.9, 0.8)
     ax.text(9.05, 1.1, "LLM agent", ha="center", va="center", fontsize=10, fontweight="bold", color=INK)
     ax.text(9.05, 1.38, "mini-SWE-agent, gpt-6.1-sol", ha="center", va="center", fontsize=8.5, color=MUTED)
     arrow(ax, 7.6, 1.1, 7.0, 1.1)
     arrow(ax, 7.0, 1.42, 7.6, 1.42)
-    ax.add_patch(Rectangle((7.6, 2.2), 2.9, 2.15, facecolor="#fef2f2", edgecolor="#b91c1c", linestyle=(0, (4, 3))))
+    ax.add_patch(Rectangle((7.6, 2.2), 2.9, 2.45, facecolor="#fef2f2", edgecolor="#b91c1c", linestyle=(0, (4, 3))))
     ax.text(7.75, 2.45, "Not given to the agent", fontsize=9.5, fontweight="bold", va="center", color="#7f1d1d")
     for i, line in enumerate(["test_patch", "FAIL_TO_PASS, PASS_TO_PASS", "problem_statement (issue text)",
-                              "which patch is gold", "which patch passes"]):
+                              "which patch is gold", "which patch passes", "git history after the base commit"]):
         ax.text(7.75, 2.8 + 0.3 * i, "×  " + line, fontsize=8.5, va="center", color="#7f1d1d")
     fig.savefig(FIGURES / "F8_generation_container.png", dpi=200)
     plt.close(fig)

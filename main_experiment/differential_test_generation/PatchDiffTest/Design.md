@@ -170,6 +170,8 @@ choice, whether PatchDiffTest **adopts**, **extends** or **changes** it, and the
 | Issue text | not given | not given | adopts | the goal is any behavioural difference, not reproduction of the issue (Section 5.4) |
 | Patch labels | developer patch and generated patch | Patch 1 and Patch 2 in random order; gold and pass/fail not disclosed | changes | prevents the generator from treating one patch as the reference |
 | Generator | single requests, 10 responses, 2 repair cycles | an agent that runs its tests under both patches until it submits | changes | execution feedback drives effective difference-exposing test generation (Etemadi et al., 2025) |
+| Prompt | per target: compare the patches by chain-of-thought, then write a test file | adapted from PatchDiff: a written analysis of the difference first, all targets, assertions from observed behaviour, deterministic tests, a report per target | extends | Section 7 |
+| Feedback during generation | outcomes under the agent patch in the repair step | outcomes under base, Patch 1 and Patch 2, with V1–V3 warnings | extends | the base outcome shows which patch changes the original behaviour (Barr et al., 2015) |
 | Model | gpt-4o-mini | gpt-6.1-sol | changes | detection depends on the model (Wang et al., 2026); recorded as a setting |
 | Tests not calling a target directly | removed | kept; reached targets recorded as coverage | changes | a difference reached through another public entry point is still observable behaviour |
 | Flaky tests | 20 runs per patch | 5 runs per version | changes | reruns are the common practice against flakiness (Luo et al., 2014); 5 runs trade stability for cost |
@@ -203,6 +205,10 @@ modifies or deletes; if no developer test reaches a changed function, the change
 **Stable and differing tests.** A generated test is *stable* under a version (base, Patch 1 or Patch 2) when all five
 runs under that version have the same outcome. It *differs* when it is stable under both patches and its outcomes
 under Patch 1 and Patch 2 are different.
+
+**Message-only difference.** A differing test whose two outcomes are the same exception type and differ only in the
+text of its message is marked *message-only*. Such a difference may reflect wording rather than behaviour; the mark is
+recorded for the analysis and does not change the pair result.
 
 **Validity rules.** A differing test is *valid* when it observes behaviour through the project's public interface. The
 rules are stated in the prompt and checked statically in stage 5.
@@ -304,13 +310,20 @@ which are often the most relevant examples, are not available to the generator.
 The agent is mini-SWE-agent, a minimal agent in the tradition of SWE-agent
 ([Yang et al., 2024](https://doi.org/10.52202/079017-1601)), with `openai/gpt-6.1-sol` as the model. It works in a
 container that holds the base commit in `/testbed`, copies of the repository with Patch 1 and Patch 2 applied in
-`/patch1` and `/patch2`, a working directory `/work`, and the `difftest` command, which runs a test file with the
-pytest part of the task's `test_cmds` under both patches and reports each test's outcome. Yang et al. (2024) show that
-the interface between an agent and its environment affects agent performance; `difftest` provides the one operation the
-task requires. The agent can run its tests under both patches, inspect the outcomes and revise the tests until it
-submits `/work/test_diff.py` or reports `NO_DIFFERENCE_FOUND` with a reason. This execution-driven iteration follows
-the evidence that execution feedback is a main contributor to effective LLM-based differential test generation
-(Etemadi et al., 2025).
+`/patch1` and `/patch2`, a working directory `/work`, and the `difftest` command. `difftest` runs a test file with the
+pytest part of the task's `test_cmds` in fresh copies of the base commit, Patch 1 and Patch 2, and reports each test's
+outcome under the three versions together with warnings for the validity rules V1–V3. Yang et al. (2024) show that the
+interface between an agent and its environment affects agent performance; `difftest` provides the one operation the
+task requires. The agent can run its tests, inspect the outcomes and revise the tests until it submits or reports that
+it found no difference (Section 7). This execution-driven iteration follows the evidence that execution feedback is a
+main contributor to effective LLM-based differential test generation (Etemadi et al., 2025).
+
+Three safeguards keep the generated tests independent of the patch code and the benchmark. `/testbed`, `/patch1` and
+`/patch2` are read-only, and `difftest` runs every file in fresh copies, so that a test cannot differ because it
+modified a patched copy. The git history of all three copies is reset to the base commit, so that later commits of the
+repository, which may contain the developer's fix, cannot be inspected. Showing the V1–V3 warnings during generation
+lets the agent repair invalid tests before it submits them; as a consequence, a flag at validation indicates that the
+agent kept a test despite a warning, not that it was unaware of the rule.
 
 The agent is not given the issue text, the test patch, the FAIL_TO_PASS and PASS_TO_PASS lists, which patch is gold, or
 which patch passes. Issue-based test generation reproduces the behaviour described in the issue (Kang et al., 2023;
@@ -336,7 +349,7 @@ both DiffTGen and PATCH-SIM compare a patched program with the program before pa
 al., 2018). A difference in which one patch preserves the base behaviour and the other does not is, for example,
 consistent with a regression or with deleted functionality (Qi et al., 2015).
 
-Each test is checked against the validity rules V1–V3 and traced to record the targets it reaches. Unlike PatchDiff,
+Each test is checked against the validity rules V1–V3, marked if its difference is message-only, and traced to record the targets it reaches. Unlike PatchDiff,
 PatchDiffTest does not discard tests that reach the changed code through another entry point; it records target
 coverage per pair (RG4). Finally, each pair receives one result according to Figure 9.
 
@@ -352,23 +365,46 @@ coverage per pair (RG4). Finally, each pair receives one result according to Fig
 | `roles.csv` | instance_id, pair, role, outcome_class | 3 | 5 |
 | `targets.csv` | instance_id, pair, rank, file, function, patch, trace_length | 3 | 4, 5 |
 | `devsuite/<instance_id>/` | example tests, traces, differing developer tests | 3 | 4 |
-| `generation/<instance_id>/<pair>/` | prompt.txt, test_diff.py, trajectory.json | 4 | 5 |
-| `runs.csv` | instance_id, pair, verdict, steps, cost, seconds, prompt_version | 4 | – |
-| `tests.csv` | instance_id, pair, test, outcomes per version, stable, differs, flags | 5 | – |
+| `generation/<instance_id>/<pair>/` | prompt.txt, analysis.md, test_diff.py, target_report.json, trajectory.json | 4 | 5 |
+| `runs.csv` | instance_id, pair, verdict, steps, cost, seconds, prompt_version, decoding | 4 | – |
+| `tests.csv` | instance_id, pair, test, outcomes per version, stable, differs, flags (V1–V3, message-only) | 5 | – |
 | `coverage.csv` | instance_id, pair, target, reached | 5 | – |
 | `pair_results.csv` | instance_id, pair, role, result, reason | 5 | – |
 
 ## 7. Prompt
 
-The prompt consists of PatchDiff's system and user prompts, kept as versioned templates, with the following additions:
+The prompt is adapted from PatchDiff (Wang et al., 2026) and kept as a versioned template. PatchDiff's prompt serves
+one target per request, names one patch as the developer's, and has no execution; PatchDiffTest serves all targets of a
+pair in one agent run, presents two unlabelled patches, and lets the agent execute its tests. The template keeps
+PatchDiff's core instruction, to compare the two patches and reason about how the changed functions affect each target
+before writing tests, together with its context: the targets, both patches, contextual code and the shortest call
+traces of developer tests. It adds the following instructions.
 
-- the list of all targets of the pair, with the instruction to write at least one test per target;
-- the validity rules V1–V3 and the instruction to use only inputs permitted by the signature, docstring, developer
-  tests and documentation;
-- the description of the container and the `difftest` command;
-- the two ways to finish: submit `/work/test_diff.py`, or report `NO_DIFFERENCE_FOUND` with a reason.
+- **Analysis first.** Before writing any test, the agent writes `/work/analysis.md`, stating where the two patches
+  differ in behaviour and which inputs should reveal each difference. Directing an LLM to the nuances between two
+  versions of a program substantially increases its success in finding failure-inducing tests (Li et al., 2023); the
+  file also documents the agent's reasoning for the later analysis.
+- **All targets.** The agent writes at least one test for each target.
+- **Assertions from observed behaviour.** Neither patch is to be treated as correct. An assertion states the value or
+  exception that the agent observed under one of the patches with `difftest`, never a value it expects without
+  executing the code. This mirrors PatchDiff's repair step, which aligns assertions with the output of one patch,
+  without making either patch the reference.
+- **Legitimate inputs.** Inputs must be permitted by the function's signature and docstring, the developer tests or
+  the project's documentation (Section 4).
+- **Validity rules.** V1–V3 are stated with one permitted and one forbidden example each.
+- **Deterministic tests.** Tests must not depend on time, randomness, the network, the ordering of sets or
+  dictionaries, or state shared with other tests; asynchronous waits, concurrency and test-order dependency are among
+  the main causes of flaky tests (Luo et al., 2014).
+- **Small, documented tests.** Each test checks one behaviour, carries the target in its name, and has a one-line
+  docstring stating the difference it checks.
+- **Container and `difftest`.** The folders of Figure 8 and the use of `difftest`.
+- **Two ways to finish.** The agent either submits `/work/test_diff.py` together with `/work/target_report.json`,
+  which names for each target the tests that cover it or the reason no difference was found, or reports
+  `NO_DIFFERENCE_FOUND` with a reason per target.
 
-The prompt version is recorded with every run.
+The prompt is developed on tasks of the filtered pool that are not in the 30-task sample, and its version is frozen
+before the sample is run, so that the prompt is not tuned on the tasks on which it is evaluated. The prompt version is
+recorded with every run.
 
 ## 8. Settings
 
@@ -381,6 +417,8 @@ The prompt version is recorded with every run.
 | Generation runs per pair | 1 |
 | Validation runs | 5 per version (base, Patch 1, Patch 2) |
 | Docker resources | 4 CPUs and 16 GB per container |
+| Decoding | the model's default settings, recorded as applied by the API |
+| Prompt development | tasks of the filtered pool outside the sample; prompt version frozen before the run |
 | Seed | 0 (Patch 1 / Patch 2 order) |
 
 ## 9. Threats to Validity
@@ -391,6 +429,8 @@ The prompt version is recorded with every run.
 - *Model dependence.* The detection rate of LLM-based differential testing depends on the model (Wang et al., 2026).
   The generator model is a setting of the module and is recorded with every run.
 - *Flakiness.* Five runs per version detect most but not all flaky tests; PatchDiff uses 20.
+- *Validity warnings during generation.* Because `difftest` shows V1–V3 warnings, the share of flagged tests measures
+  how often the agent kept a test despite a warning, not how often an unguided generator writes invalid tests.
 - *Static validity rules.* Rules V1–V3 capture recurring patterns of invalid tests, but neither every invalid test nor
   the legitimacy of inputs.
 - *Benchmark run.* The pass/fail of a patch is computed once and may itself be affected by flaky benchmark tests.
