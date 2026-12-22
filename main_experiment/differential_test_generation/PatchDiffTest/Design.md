@@ -1,322 +1,465 @@
-# PatchDiffTest: design
+# PatchDiffTest: Design of a Differential Test Generation Pipeline for Patch Pairs
 
-PatchDiffTest generates **differential tests** for pairs of patches that solve the same software issue, and validates
-them. A differential test runs the same code under two patches and passes with one and fails with the other, so it
-makes a behavioural difference between the patches visible. This document fixes the design of the module before it
-is built and run. The analysis of its results is a separate, later part.
+PatchDiffTest generates and validates **differential tests** for pairs of patches that address the same software
+issue. A differential test is executed against two versions of a program and passes under one version while failing
+under the other; it therefore exhibits a behavioural difference between the two patches. This document specifies the
+design of PatchDiffTest, the rationale for each design decision, and its relation to prior work.
 
-## 1. Goal and motivation
+## 1. Background and Motivation
 
-**Tests that a patch passes do not show that the patch is correct.**
-- In automated program repair, many generated patches pass the project's tests and are still wrong. Studies call them
-  plausible but incorrect, or overfitting, patches ([Qi et al. 2015](https://doi.org/10.1145/2771783.2771791) (not
-  read in full); [Smith et al. 2015](https://doi.org/10.1145/2786805.2786825) (not read in full)).
-- Benchmarks of coding agents judge a patch the same way. In SWE-bench-Live, a patch counts as resolving an issue when
-  the FAIL_TO_PASS tests pass and the PASS_TO_PASS tests do not regress
-  ([Zhang et al. 2025](https://doi.org/10.52202/085713-4923)).
-- Two patches that both pass can therefore still behave differently, and a patch that fails may differ from a passing
-  one in more ways than the benchmark's tests show.
+### 1.1 Plausible but incorrect patches
 
-**Generated tests can expose such differences.**
-- Differential testing runs the same input on comparable implementations and compares their results
-  ([McKeeman 1998](#references) (not read in full)).
-- In program repair, generated tests have been used to tell overfitting patches from correct ones
-  ([Xin & Reiss 2017](https://doi.org/10.1145/3092703.3092718) (not read in full);
-  [Xiong et al. 2018](https://doi.org/10.1145/3180155.3180182) (not read in full)).
-- For coding agents, UTBoost generates additional tests for SWE-bench and runs them on the gold patch and on agents'
-  passing patches. It reports that 28.4% of passing patches in SWE-bench Lite and 15.7% in SWE-bench Verified fail the
-  added tests ([Yu et al. 2025](https://doi.org/10.18653/v1/2025.acl-long.189)).
-- **PatchDiff** generates tests that tell an agent's passing patch apart from the developer's patch on SWE-bench
-  Verified. It reports that 29.6% of passing patches behave differently from the developer's patch
-  ([Wang, Pradel & Liu 2026](https://doi.org/10.1145/3744916.3764576)).
+Test-based evaluation accepts a patch when it passes a given set of tests. Because test suites rarely specify the
+intended behaviour completely, a patch that passes them may still be incorrect. In automated program repair (APR),
+patches that pass the validation suite are called *plausible*, and plausible patches that do not fix the defect are
+called *overfitting*. Qi et al. ([2015](https://doi.org/10.1145/2771783.2771791)) showed that the large majority of
+patches reported by three generate-and-validate repair systems were incorrect, and that most of them were equivalent to
+a modification that deletes functionality. Smith et al. ([2015](https://doi.org/10.1145/2786805.2786825)) evaluated
+repaired programs on test suites independent of those used during repair and found that, for programs that already
+pass most tests, repair tools are as likely to break tests as to fix them. Martinez et al.
+([2017](https://doi.org/10.1007/s10664-016-9470-4)) manually assessed 84 patches generated for Defects4J and found that
+only 9 bugs were repaired correctly, attributing the gap to under-specified bugs whose test suites accept trivial or
+incorrect patches.
 
-**What PatchDiffTest explores.** PatchDiffTest builds on PatchDiff's prompts and its idea of targeting functions
-through the developer tests' call traces. It explores four questions that PatchDiff's design leaves open:
+The same concern applies to benchmarks for LLM-based coding agents. In SWE-bench
+([Jimenez et al., 2024](https://arxiv.org/abs/2310.06770)), a generated patch is considered to resolve an issue when it
+applies and all tests associated with the task pass; each task contains at least one *fail-to-pass* test whose status
+changes from failing to passing under the developer's patch. SWE-bench-Live
+([Zhang et al., 2025](https://doi.org/10.52202/085713-4923)) follows this criterion: a patch resolves a task when its
+FAIL_TO_PASS tests pass and its PASS_TO_PASS tests do not regress. Several studies report that this criterion admits
+incorrect patches. Aleithan et al. ([2024](https://arxiv.org/abs/2410.06992)) manually screened the patches of a
+leading agent on SWE-bench and judged 31.08% of the passing patches suspicious because of weak tests. UTBoost
+([Yu et al., 2025](https://doi.org/10.18653/v1/2025.acl-long.189)) generated additional tests and found that 28.4% of
+the passing patches on SWE-bench Lite and 15.7% on SWE-bench Verified fail them. Wang et al.
+([2026](https://doi.org/10.1145/3744916.3764576)) found that 7.8% of passing patches on SWE-bench Verified fail when
+all developer tests of the repository are executed, and that 29.6% behave differently from the developer's patch under
+generated tests.
 
-1. **Beyond passing patches.** PatchDiff compares passing patches with the developer's patch. PatchDiffTest also
-   compares an agent's failing patch with the gold patch and two agents' patches with each other. This covers tasks
-   that both agents solve, only one solves, or neither solves.
-2. **How far a reported difference can be trusted.** Two kinds of built-in controls measure this:
-   - **Pairs of identical patches** (negative controls) can't behave differently, so any difference reported there is
-     a false positive.
-   - **Pairs where one patch passes and the other fails** (positive controls) are known to differ, so how often a
-     difference is found there measures sensitivity.
-3. **Whether a difference rests on public behaviour.** A test can differ because it reads private state or replaces
-   the project's own code, which may not reflect behaviour a user can observe. PatchDiffTest states validity rules in
-   the prompt, checks every test against them, and reports differences that rest only on such tests separately.
-4. **Whether all changed code is tested.** Two patches often change different functions. PatchDiffTest takes its
-   targets from the changes of both patches and records which targets the generated tests actually reach.
+### 1.2 Generating tests that compare program versions
 
-## 2. Summary
+Comparing two versions of a program on the same input is a long-standing way to obtain a test oracle without a
+specification. Barr et al. ([2015](https://doi.org/10.1109/TSE.2014.2372785)) classify such *derived* oracles: a
+*pseudo-oracle* is an alternative version of the program whose outputs are compared with those of the program under
+test, and in regression testing the previous version serves as the oracle for functionality that a modification is not
+meant to change. In industrial practice, differential tests run a verified *base* version and a modified *test*
+version on the same input and compare their outputs; Gulzar et al. ([2019](https://doi.org/10.1109/icse-seip.2019.00016))
+report that this practice supplements unit and integration tests at Google, and that differential tests can produce
+noisy and flaky outcomes.
 
-For every pair of patches of a task, PatchDiffTest:
-1. prepares the patches and pairs;
-2. checks statically whether the two patches are identical;
-3. runs the benchmark's tests and the developer tests to find out which patches pass and which functions to target;
-4. lets an LLM agent write tests that run under both patches and differ between them;
-5. validates those tests by repeated runs under the base commit and both patches, and by a check of what they access.
+In APR, test generation has been used to expose overfitting patches. DiffTGen
+([Xin & Reiss, 2017](https://doi.org/10.1145/3092703.3092718)) generates test inputs that exercise the syntactic
+differences between the faulty and the patched program, compares their outputs, and asks an oracle to judge the
+differing outputs; it identified 39 of 79 likely overfitting patches. PATCH-SIM
+([Xiong et al., 2018](https://doi.org/10.1145/3180155.3180182)) generates test inputs and compares test executions
+before and after patching; it filtered out 56.3% of the incorrect patches in its dataset without rejecting a correct
+patch.
 
-Each pair ends with one result (valid difference, flagged difference only, no difference or error) and one role
-(negative control, pass × pass, pass × fail or fail × fail). In this study the module runs on 30 SWE-bench-Live lite
-tasks with three patches each: gold, mini-SWE-agent and ami-agent, giving 90 pairs.
+LLMs have recently been applied to differential test generation. Differential Prompting
+([Li et al., 2023](https://doi.org/10.1109/ASE56229.2023.00089)) found that ChatGPT, prompted directly, finds correct
+failure-inducing tests for only 28.8% of buggy programs, and that guiding it to the nuances between a buggy program and
+an inferred correct version raises the success rate to 75.0% on QuixBugs. Mokav
+([Etemadi et al., 2025](https://doi.org/10.1016/j.jss.2025.112571)) searches for *difference exposing tests* between two
+program versions by prompting an LLM iteratively with execution feedback; it finds such tests for 81.7% of 1,535
+program pairs, compared with 37.3% for Differential Prompting and 4.9% for Pynguin, and attributes its effectiveness to
+the iterative, execution-driven feedback. DiffSpec ([Rao et al., 2025](https://arxiv.org/abs/2410.04249)) uses natural
+language specifications and code artifacts to guide an LLM towards tests that reveal behavioural differences between
+implementations of the same specification. General-purpose test generators for Python, such as the search-based Pynguin
+([Lukasczyk & Fraser, 2022](https://doi.org/10.1145/3510454.3516829)) and the LLM-based, coverage-guided CoverUp
+([Pizzorno & Berger, 2025](https://doi.org/10.1145/3729398)), aim at high code coverage of a single version rather than
+at differences between two versions.
 
-## 3. Comparison with PatchDiff
+A related line of work generates tests from issue reports. LIBRO
+([Kang et al., 2023](https://doi.org/10.1109/ICSE48619.2023.00194)) prompts an LLM with a bug report to produce
+bug-reproducing tests, and SWT-Bench ([Mündler et al., 2024](https://arxiv.org/abs/2406.12952)) evaluates code agents on
+turning SWE-bench issues into fail-to-pass tests, finding that agents designed for code repair perform well at this
+task and that the generated tests can filter proposed fixes. These approaches target the behaviour described in the
+issue; differential testing targets any behaviour in which two patches differ.
 
-The PatchDiff column follows the paper ([Wang, Pradel & Liu 2026](https://doi.org/10.1145/3744916.3764576)).
+### 1.3 PatchDiff
 
-**Data and pairs**
+PatchDiff ([Wang et al., 2026](https://doi.org/10.1145/3744916.3764576)) applies differential testing to SWE-bench. For
+each passing patch of an agent, it generates tests that distinguish the patch from the developer's patch on SWE-bench
+Verified. It identifies *target functions* from the call traces of the developer tests: a target is a non-test function
+that a developer test calls directly and that is, or transitively calls, a function changed by the patch. For each of at
+most 10 targets, it prompts an LLM (gpt-4o-mini, temperature 1) with the target, both patches, contextual code and the
+shortest call traces, requests 10 responses, repairs failing test files for two cycles, discards tests that do not call a
+target directly, and keeps a test only if it passes all 20 runs under one patch and fails at least once under the other.
+PatchDiff found differentiating tests for 29.6% of the passing patches, while Pynguin and CoverUp found none for the 133
+patches on which they were compared. A manual analysis of 77 of these patches classified 22 as incorrect, 4 as correct
+and 51 (66.2%) as of uncertain correctness; two of the correct patches had been flagged only by tests relying on
+illegitimate inputs. The detection rate depended on the model: on sampled patches it was 28.0% with gpt-4o-mini,
+39.0% with DeepSeek-V3 and 47.7% with Qwen3.
 
-| | PatchDiff | PatchDiffTest |
-|---|---|---|
-| Benchmark | SWE-bench Verified, 500 tasks | SWE-bench-Live lite, 30 tasks drawn by stratified sampling |
-| Patches | the developer's patch and one passing patch per task from each of three tools (CodeStory, LearnByInteract, OpenHands) | the gold patch and one patch per task from each of two agents (mini-SWE-agent, ami-agent), passing or failing |
-| Pairs | agent × developer | gold × agent and agent × agent |
+### 1.4 Open questions and research goals
 
-**Static filtering**
+PatchDiff shows that LLM-generated differential tests reveal behavioural differences that benchmark tests miss. Its
+design, like those of UTBoost and the APR approaches above, leaves four questions open, which PatchDiffTest explores.
 
-| | PatchDiff | PatchDiffTest |
-|---|---|---|
-| Rule | skips pairs that are syntactically identical when comments are ignored | Type-1 clone check: identical after removing comments, whitespace and line breaks, with Python indentation kept ([Roy et al. 2009](https://doi.org/10.1016/j.scico.2009.02.007)) |
-| Identical pairs | skipped | kept, as negative controls |
+- **RG1: Patches beyond plausible ones.** PatchDiff and UTBoost compare passing patches with the developer's patch.
+  Differences between a failing patch and the developer's patch, and between the patches of two agents, are not
+  studied. PatchDiffTest compares all pairs among the gold patch and the patches of two agents, whether they pass or
+  fail the benchmark.
+- **RG2: Trust in a reported difference.** Neither PatchDiff nor UTBoost measures how often the test generator reports
+  a difference that does not exist, or misses one that does. PatchDiffTest includes pairs of identical patches as
+  negative controls and pairs in which one patch passes and the other fails as positive controls, which allows the
+  false-positive rate and the sensitivity of test generation to be estimated.
+- **RG3: Validity of differentiating tests.** PatchDiff observed differentiating tests that rely on illegitimate
+  inputs, and Mokav distinguishes functional differences (different outputs) from execution differences (different
+  internal values). PatchDiffTest states validity rules in the prompt, checks every generated test against them, and
+  reports differences supported only by tests that violate them separately.
+- **RG4: Coverage of the changed code.** In PatchDiff's taxonomy, 27.3% of the behavioural differences stem from
+  changes that only the generated patch makes, and 20.8% from patches with no aligned change. A target set derived from
+  one patch can therefore miss the code that the other patch changes. PatchDiffTest derives targets from the changes of
+  both patches and records which targets the generated tests reach.
 
-**Targets**
+## 2. Overview
 
-| | PatchDiff | PatchDiffTest |
-|---|---|---|
-| Source | call traces of the developer tests, run on both versions | call traces of the developer tests, run under base and both patches |
-| Target | a function that is changed by the patch or calls a changed function, is not in a test file, and is called directly by a developer test | the public entry point through which a developer test reaches a function changed by **either** patch; the changed function itself if no test reaches it |
-| How many | the 10 candidates with the shortest traces, one prompt each | the same ranking, at most 10, all in one agent run |
+![Figure 1: PatchDiffTest pipeline](figures/F1_pipeline.png)
 
-**Prompt and context**
+*Figure 1. The PatchDiffTest pipeline. Each stage reads dataset fields (blue rectangles), input files (blue
+documents) or artifacts of earlier stages (white documents), and writes artifacts.*
 
-| | PatchDiff | PatchDiffTest |
-|---|---|---|
-| Content | target, both patches, related code, shortest call traces | PatchDiff's prompts, with all targets, the validity rules and how to use the environment added |
-| Issue text | not given | not given |
-| Patch names | developer's patch and generated patch | Patch 1 and Patch 2, in an order drawn at random once per pair; no hint which is gold or which passes |
-| Benchmark tests | not given | not given; the test patch is never in the generation container |
+PatchDiffTest consists of five stages. **Prepare** builds the three patches of each task and the three pairs among
+them. **Static check** marks pairs whose code changes are identical. **Baseline runs** determine, in Docker containers,
+which patches pass the benchmark tests and which changed functions the developer tests reach through which entry
+points. **Generate** lets an LLM agent write tests that run under both patches of a pair and behave differently.
+**Validate** re-executes these tests repeatedly under the base commit and both patches, checks their validity, and
+assigns each pair one result. The module reads only the SWE-bench-Live dataset, the agents' prediction files and its
+configuration; every other input is produced by an earlier stage.
 
-**Generator**
+![Figure 2: Artifact flow](figures/F2_artifact_flow.png)
 
-| | PatchDiff | PatchDiffTest |
-|---|---|---|
-| Model | gpt-4o-mini, temperature 1 | gpt-6.1-sol (to be revisited) |
-| Mode | 10 responses per target in one request | an agent (mini-SWE-agent, [Yang et al. 2024](https://doi.org/10.52202/079017-1601)) with a `difftest` command |
-| Feedback | the harness runs the tests; a file whose tests fail under both patches is repaired, for 2 cycles | the agent runs its tests under both patches as often as it needs within its step and cost limits |
-| Runs per pair | 10 responses per target | 1 run (repeated runs for stability are left for later) |
+*Figure 2. Artifacts written (filled circle) and read (open circle) by each stage.*
 
-**Validation**
+In this study, PatchDiffTest is applied to 30 SWE-bench-Live lite tasks with three patches each: the gold patch and the
+patches of mini-SWE-agent and ami-agent, giving 90 pairs.
 
-| | PatchDiff | PatchDiffTest |
-|---|---|---|
-| Target check | drops tests whose first production function in the trace is not the target | records which targets each test reaches (coverage), without dropping tests |
-| Reruns | 20 runs under each patch; kept if it passes all 20 under one patch and fails at least once under the other | 5 runs under base, Patch 1 and Patch 2; a test counts only if its outcome is the same in all 5 runs of each version ([Luo et al. 2014](https://doi.org/10.1145/2635868.2635920) (not read in full)) |
-| Base commit | not run | run, to show which patch changed the original behaviour |
-| Test validity | not checked | static check of every test: private state, patching the project's own code, reading source files |
-| Result | differentiating test found or not | valid difference, flagged difference only, no difference, error |
+## 3. Positioning
 
-**Controls**
+### 3.1 Related approaches
 
-| | PatchDiff | PatchDiffTest |
-|---|---|---|
-| Negative controls | none (identical pairs are skipped) | identical pairs |
-| Positive controls | none (all patches pass) | pass × fail pairs |
+Table 1 places PatchDiffTest among approaches that generate tests to compare program versions or patches.
 
-## 4. Pipeline
+**Table 1.** Approaches that generate tests to compare versions or patches.
 
-![PatchDiffTest pipeline](figures/F0_pipeline.png)
+| Approach | Versions compared | Test generator | Oracle for a difference | Controls |
+|---|---|---|---|---|
+| DiffTGen (Xin & Reiss, 2017) | faulty × patched program | search-based test generator | differing outputs judged by an oracle | none |
+| PATCH-SIM (Xiong et al., 2018) | program before × after patching | test-input generator | similarity of test executions | none |
+| Differential Prompting (Li et al., 2023) | buggy program × inferred correct version | ChatGPT | output of the inferred version | none |
+| Mokav (Etemadi et al., 2025) | two program versions | LLM with iterative execution feedback | different outputs | none |
+| UTBoost (Yu et al., 2025) | gold patch × passing agent patch | LLM-based test generator | the two patches should behave identically | none |
+| PatchDiff (Wang et al., 2026) | developer patch × passing agent patch | LLM, 10 responses per target, 2 repair cycles | passes under one patch, fails under the other | none |
+| **PatchDiffTest** | **gold and two agents, all pairs, passing or failing** | **LLM agent with execution feedback** | **stable outcome difference under the two patches, with the base-commit outcome recorded** | **identical pairs (negative), pass × fail pairs (positive)** |
 
-*How to read:* the five stages run from top to bottom. Text on the left is what a stage reads, text on the right what
-it writes. Colours show what a stage needs: Python only, Docker, or Docker and the LLM.
+### 3.2 Comparison with PatchDiff
 
-**How the stages work together.**
-- **Stages 2 and 3 decide what each pair means.** Stage 2 marks the identical pairs (negative controls), and stage 3
-  marks which patches pass, so which pairs are positive controls.
-- **Stage 3 also gives stage 4 its targets** and example tests.
-- **Stage 5 turns the agent's claim into evidence:** only differences that are stable and pass the validity check
-  count as valid.
-- **Every stage writes its own folder and skips work that is already done,** so the stages can be run, pushed and
-  checked one at a time.
-- **The module reads only the dataset, the agents' prediction files and its config.** Every other input is produced by
-  an earlier stage of the module.
+PatchDiffTest builds on PatchDiff. Table 2 lists, for each design dimension, PatchDiff's choice, PatchDiffTest's
+choice, whether PatchDiffTest **adopts**, **extends** or **changes** it, and the rationale.
 
-## 5. Stages
+**Table 2.** PatchDiffTest compared with PatchDiff.
 
-### Stage 1: prepare
+| Dimension | PatchDiff | PatchDiffTest | Relation | Rationale |
+|---|---|---|---|---|
+| Benchmark | SWE-bench Verified | SWE-bench-Live lite | changes | recent issues reduce the risk of contamination (Zhang et al., 2025) |
+| Pairs | passing agent patch × developer patch | all pairs among gold, mini-SWE-agent and ami-agent, passing or failing | extends | RG1 |
+| Identical pairs | skipped (syntactically identical apart from comments) | kept as negative controls (Type-1 clones) | extends | RG2; clone definition of Roy et al. (2009) |
+| Pass/fail of patches | given (only passing patches) | computed in the module (stage 3a) | extends | defines pair roles and positive controls (RG1, RG2) |
+| Source of targets | developer tests with the test patch applied | developer tests without the test patch | changes | keeps benchmark tests independent of generation (Section 5.3) |
+| Targets | non-test functions called directly by a developer test that reach a function changed by the agent patch; at most 10, one prompt each | public entry points reaching a function changed by **either** patch; at most 10, all in one agent run | extends | RG4 |
+| Issue text | not given | not given | adopts | the goal is any behavioural difference, not reproduction of the issue (Section 5.4) |
+| Patch labels | developer patch and generated patch | Patch 1 and Patch 2 in random order; gold and pass/fail not disclosed | changes | prevents the generator from treating one patch as the reference |
+| Generator | single requests, 10 responses, 2 repair cycles | an agent that runs its tests under both patches until it submits | changes | execution feedback drives effective difference-exposing test generation (Etemadi et al., 2025) |
+| Model | gpt-4o-mini | gpt-6.1-sol | changes | detection depends on the model (Wang et al., 2026); recorded as a setting |
+| Tests not calling a target directly | removed | kept; reached targets recorded as coverage | changes | a difference reached through another public entry point is still observable behaviour |
+| Flaky tests | 20 runs per patch | 5 runs per version | changes | reruns are the common practice against flakiness (Luo et al., 2014); 5 runs trade stability for cost |
+| Base commit | not run | each test also runs on the base commit | extends | the previous version is the oracle for unchanged behaviour (Barr et al., 2015) |
+| Test validity | not checked automatically | rules V1–V3 checked statically | extends | RG3 |
+| Pair result | differentiating test found or not | valid difference, flagged difference only, no difference, error | extends | RG2, RG3 |
 
-![Stage 1](figures/F1_prepare.png)
+## 4. Definitions
 
-- **Why:** every later stage works from one fixed set of patches and pairs. The random Patch 1 / Patch 2 order keeps
-  the generator from learning which patch is gold.
-- **Normalization of agent patches** (configurable per agent):
-  - repair hunks whose trailing blank context lines were stripped;
-  - drop changes to files that the task's test patch also changes, because the benchmark applies the test patch first
-    and such changes would overwrite its tests.
-- **Dataset fields read:** `instance_id`, `repo`, `patch`, `test_patch`.
+**Patch.** For each task, the *gold* patch is the developer's code change from the dataset field `patch`; the *mini*
+and *ami* patches are the code changes submitted by mini-SWE-agent and ami-agent.
 
-### Stage 2: static check
+**Pair.** An unordered pair of patches of the same task: gold × mini, gold × ami and mini × ami. For execution, one
+patch of a pair is shown as *Patch 1* and the other as *Patch 2*, in an order drawn at random once per pair.
 
-![Stage 2](figures/F2_static.png)
+**Outcome class.** A task belongs to *both pass*, *one passes* or *none pass*, depending on how many of the two agent
+patches pass the benchmark run of stage 3a.
 
-- **Why:** a pair whose code is identical can't behave differently. Instead of skipping it, PatchDiffTest keeps it as
-  a negative control, so the false-positive rate of the rest of the pipeline can be measured.
-- **Identity rule:** a Type-1 clone ([Roy et al. 2009](https://doi.org/10.1016/j.scico.2009.02.007)):
-  - only the code files of the patch are compared;
-  - comments, whitespace outside string literals and line breaks are removed;
-  - in Python the indentation of a line is kept, because it is syntax;
-  - a removed line that comes back unchanged after this is not a change.
-- **Changed functions:** the functions each patch adds, changes or removes, which stage 3 uses to find targets.
-- **Dataset fields read:** none.
+**Pair role.**
 
-### Stage 3: baseline runs
-
-![Stage 3](figures/F3_baseline.png)
-
-- **3a Benchmark run.** The test patch and each patch are applied, then the FAIL_TO_PASS and PASS_TO_PASS tests run,
-  as in the SWE-bench-Live evaluation ([Zhang et al. 2025](https://doi.org/10.52202/085713-4923)).
-  - A patch passes when all of these tests pass. This gives each pair its role and each task its outcome class (both
-    agents pass, one passes, none passes).
-  - This is the only place the test patch is used, in containers of its own.
-- **3b Developer suite.** The project's existing tests run under base, Patch 1 and Patch 2, with call tracing and
-  without the test patch. This shows:
-  - which tests reach a changed function, and through which public entry point (the targets);
-  - example tests and traces for the prompt;
-  - any developer test that already behaves differently under the two patches.
-- **Why:** 3a gives the ground truth for the positive controls inside the module. 3b tells the generator where to aim
-  and how the project's tests are written, as in PatchDiff.
-- **Dataset fields read:** `docker_image`, `base_commit`, `test_cmds`, `rebuild_cmds`, `log_parser`; in 3a also
-  `test_patch`, `FAIL_TO_PASS`, `PASS_TO_PASS`.
-
-### Stage 4: generate
-
-![Stage 4](figures/F4_generate.png)
-
-- **Container:**
-  - `/testbed` with the base commit and no test patch;
-  - `/patch1` and `/patch2`, copies with each patch applied;
-  - `/work` for the agent's files;
-  - the `difftest` command, which runs a test file under Patch 1 and Patch 2 and shows each test's outcome under both.
-- **Agent:** mini-SWE-agent with the prompt of section 7, limited by steps, cost and time. It finishes with
-  `/work/test_diff.py` or `NO_DIFFERENCE_FOUND` and a one-line reason.
-- **Why an agent:** it can run its tests under both patches and revise them before it submits, instead of relying on
-  one answer and a fixed number of repair cycles.
-- **Dataset fields read:** `docker_image`, `test_cmds`, `rebuild_cmds`.
-
-### Stage 5: validate
-
-![Stage 5](figures/F5_validate.png)
-
-- **Reruns:** in fresh containers, the submitted file runs 5 times each under base, Patch 1 and Patch 2.
-  - A test is stable when its outcome is the same in all 5 runs of a version.
-  - A test differs when it is stable under both patches and its outcomes differ.
-  - Tests that are not stable are flaky and do not count.
-- **Base run:** shows which patch changed the original behaviour and which kept it, for example whether a difference
-  comes from a fix or from a regression.
-- **Validity check:** every test is read for the patterns of section 6. A test that breaks a rule is kept but flagged.
-- **Coverage:** each test is traced, so it is recorded which targets the tests reached.
-- **Dataset fields read:** `docker_image`, `test_cmds`, `rebuild_cmds`.
-
-## 6. Definitions
-
-**Pair roles**
-
-| Role | Meaning |
+| Role | Definition |
 |---|---|
 | negative control | the two patches are identical (stage 2) |
 | pass × pass | both patches pass the benchmark run |
-| pass × fail | one passes, one fails: a positive control, as a difference is known to exist |
-| fail × fail | both patches fail |
+| pass × fail | one patch passes and the other fails; a positive control, since the benchmark tests already distinguish them |
+| fail × fail | both patches fail the benchmark run |
 
-**Pair results** (the first that applies)
+**Target.** A public function or method through which a developer test reaches a function that either patch adds,
+modifies or deletes; if no developer test reaches a changed function, the changed function itself.
 
-| Result | Meaning |
+**Stable and differing tests.** A generated test is *stable* under a version (base, Patch 1 or Patch 2) when all five
+runs under that version have the same outcome. It *differs* when it is stable under both patches and its outcomes
+under Patch 1 and Patch 2 are different.
+
+**Validity rules.** A differing test is *valid* when it observes behaviour through the project's public interface. The
+rules are stated in the prompt and checked statically in stage 5.
+
+| Rule | A test violates it when it | Rationale |
+|---|---|---|
+| V1 private state | reads or asserts on a private attribute or function of the project (a name with a leading underscore) | an internal value can differ between two implementations without any difference in observable output; Mokav separates such *execution differences* from *functional differences* (Etemadi et al., 2025) |
+| V2 replaced project code | patches or mocks a function, class or module of the project itself | developers mock dependencies that make testing difficult but avoid mocking classes that encapsulate domain logic (Spadini et al., 2017); a test that replaces project code no longer exercises the behaviour that the patches change |
+| V3 source reading | reads or parses the project's source files instead of executing them | the test then depends on the text of a patch rather than on its behaviour |
+
+Whether a test's inputs are legitimate cannot be decided statically; PatchDiff observed differentiating tests that
+relied on inputs outside the intended use of a function (Wang et al., 2026). The prompt therefore asks for inputs
+permitted by the function's signature and docstring, the developer tests and the project's documentation.
+
+**Pair result.** Each pair receives exactly one result, decided in the order of Figure 9.
+
+![Figure 9: Pair result](figures/F9_pair_result.png)
+
+*Figure 9. Decision procedure for the result of a pair.*
+
+| Result | Definition |
 |---|---|
-| error | nothing usable ran: setup failed, the agent ended without a test file, or the file can't be collected under either patch |
-| valid difference | at least one differing test passes the validity check |
-| flagged difference only | there are differing tests, but every one breaks a validity rule |
-| no difference | the agent found none, every test behaves the same under both patches, or the only differences were flaky |
+| error | no generated test ran under either patch (setup failure, no test file, or a file that cannot be collected) |
+| no difference | the agent reported no difference, no test differs, or the only differences were unstable |
+| flagged difference only | at least one test differs, but every differing test violates a validity rule |
+| valid difference | at least one differing test satisfies all validity rules |
 
-**Validity rules** (stated in the prompt, checked in stage 5)
+## 5. Stages
 
-| Rule | A test breaks it when it |
-|---|---|
-| V1 private state | reads or asserts a private attribute or function of the project (a name starting with one underscore) |
-| V2 replaced project code | patches or mocks a function, class or module of the project itself |
-| V3 source reading | reads or parses the project's source files instead of running them |
+### 5.1 Stage 1: Prepare
 
-Replacing a dependency with a test double is a common testing practice
-([Spadini et al. 2017](https://doi.org/10.1109/MSR.2017.61) (not read in full)). V2 applies only to the project's own
-code, because a test that replaces it no longer runs the behaviour the patches changed. Whether a test's inputs are
-ones the software accepts can't be checked statically; the prompt asks for inputs allowed by the function's
-signature, docstrings, the developer tests and the project's documentation.
+![Figure 3: Stage 1](figures/F3_prepare.png)
+
+*Figure 3. Stage 1 reads the gold patch, the agents' predictions and the configuration, and writes the patches and the
+pairs.*
+
+Stage 1 takes the gold patch from the dataset and each agent's patch from its prediction file, and forms the three
+pairs of each task. Agent patches are normalized as configured per agent: hunks whose trailing context lines were
+stripped are repaired, and changes to files that the task's `test_patch` also modifies are dropped, since the
+benchmark applies `test_patch` and such changes would otherwise conflict with the benchmark tests. The order in which
+the two patches of a pair are presented is drawn once from a fixed seed, so that neither the gold patch nor a passing
+patch is systematically shown first.
+
+### 5.2 Stage 2: Static check
+
+![Figure 4: Stage 2](figures/F4_static.png)
+
+*Figure 4. Stage 2 compares the normalized code changes of the two patches of each pair.*
+
+Stage 2 determines whether the code changes of two patches are identical. It applies the Type-1 clone definition of
+Roy et al. ([2009](https://doi.org/10.1016/j.scico.2009.02.007)), code fragments that are identical except for
+variations in whitespace, layout and comments, to the changed code of each patch:
+
+- only code files are compared; test and documentation files are excluded;
+- comments, whitespace outside string literals and line breaks are removed;
+- the indentation of Python lines is retained, because it is part of the syntax;
+- a pair is identical when every normalized change and its neighbouring unchanged lines are equal.
+
+PatchDiff skips pairs that are syntactically identical apart from comments (Wang et al., 2026). PatchDiffTest keeps
+them as negative controls: since their code is identical, any difference reported for them is a false positive of the
+later stages. Stage 2 also lists the functions each patch adds, modifies or deletes, which stage 3 uses to find targets.
+
+### 5.3 Stage 3: Baseline runs
+
+![Figure 5: Stage 3](figures/F5_baseline.png)
+
+*Figure 5. Stage 3 runs the benchmark tests (3a) and the developer suite with call tracing (3b) in the task image.*
+
+**3a Benchmark run.** For each patch, `test_patch` and the patch are applied to the base commit and the FAIL_TO_PASS and
+PASS_TO_PASS tests are executed with the task's `test_cmds`, following the SWE-bench-Live evaluation (Zhang et al.,
+2025). A patch passes when all of these tests pass. Together with the identical pairs of stage 2, the results determine
+the outcome class of each task and the role of each pair. Computing pass/fail within the module makes the positive
+controls independent of earlier evaluations.
+
+**3b Developer suite.** The repository's existing tests are executed under the base commit, Patch 1 and Patch 2 with
+call tracing, without `test_patch`. As in PatchDiff, the traces yield, for every changed function of either patch, the
+entry points through which developer tests reach it, together with example tests and the shortest traces. At most 10
+targets are kept per pair, ordered by trace length. Developer tests whose outcome already differs between the two
+patches are recorded; executing all developer tests exposes incorrect patches that the benchmark tests accept (Wang et
+al., 2026).
+
+PatchDiff collects its traces with the test patch applied. PatchDiffTest excludes it for two reasons. First, the
+benchmark tests define the positive controls; if the generator could see them, it could copy their inputs and
+assertions, and the measured sensitivity would overstate what the method finds without them. Second, an assessment
+that reuses the tests used during construction cannot reveal behaviour those tests do not cover; Smith et al. (2015)
+evaluate patches with independent tests for this reason. The cost of this choice is that the issue-specific tests,
+which are often the most relevant examples, are not available to the generator.
+
+### 5.4 Stage 4: Generate
+
+![Figure 6: Stage 4](figures/F6_generate.png)
+
+*Figure 6. Stage 4 runs the LLM agent once per pair.*
+
+![Figure 8: Generation container](figures/F8_generation_container.png)
+
+*Figure 8. The container in which the agent generates tests for one pair, and the information withheld from it.*
+
+The agent is mini-SWE-agent, a minimal agent in the tradition of SWE-agent
+([Yang et al., 2024](https://doi.org/10.52202/079017-1601)), with `openai/gpt-6.1-sol` as the model. It works in a
+container that holds the base commit in `/testbed`, copies of the repository with Patch 1 and Patch 2 applied in
+`/patch1` and `/patch2`, a working directory `/work`, and the `difftest` command, which runs a test file with the
+pytest part of the task's `test_cmds` under both patches and reports each test's outcome. Yang et al. (2024) show that
+the interface between an agent and its environment affects agent performance; `difftest` provides the one operation the
+task requires. The agent can run its tests under both patches, inspect the outcomes and revise the tests until it
+submits `/work/test_diff.py` or reports `NO_DIFFERENCE_FOUND` with a reason. This execution-driven iteration follows
+the evidence that execution feedback is a main contributor to effective LLM-based differential test generation
+(Etemadi et al., 2025).
+
+The agent is not given the issue text, the test patch, the FAIL_TO_PASS and PASS_TO_PASS lists, which patch is gold, or
+which patch passes. Issue-based test generation reproduces the behaviour described in the issue (Kang et al., 2023;
+Mündler et al., 2024), which the benchmark tests already check; differential testing searches for any behaviour in
+which the two patches differ. Withholding the issue also keeps PatchDiffTest consistent with PatchDiff, which does not
+use the issue for test generation.
+
+### 5.5 Stage 5: Validate
+
+![Figure 7: Stage 5](figures/F7_validate.png)
+
+*Figure 7. Stage 5 re-executes the generated tests in fresh containers and assigns each pair a result.*
+
+Each submitted test file is executed in fresh containers five times under the base commit, five times under Patch 1 and
+five times under Patch 2. The repetition addresses flaky tests, whose outcome changes without a change in the code;
+rerunning is the most common practice against them ([Luo et al., 2014](https://doi.org/10.1145/2635868.2635920)), and
+differential tests in particular can produce flaky outcomes (Gulzar et al., 2019). A test counts as differing only if
+it is stable under both patches.
+
+The run on the base commit records, for each differing test, which patch changes the original behaviour. In regression
+testing the previous version is the oracle for behaviour that a change is not meant to alter (Barr et al., 2015), and
+both DiffTGen and PATCH-SIM compare a patched program with the program before patching (Xin & Reiss, 2017; Xiong et
+al., 2018). A difference in which one patch preserves the base behaviour and the other does not is, for example,
+consistent with a regression or with deleted functionality (Qi et al., 2015).
+
+Each test is checked against the validity rules V1–V3 and traced to record the targets it reaches. Unlike PatchDiff,
+PatchDiffTest does not discard tests that reach the changed code through another entry point; it records target
+coverage per pair (RG4). Finally, each pair receives one result according to Figure 9.
+
+## 6. Artifacts
+
+| Artifact | Columns or content | Written by | Read by |
+|---|---|---|---|
+| `patches/<instance_id>/<patch>.diff` | gold, mini and ami patch | 1 | 2–5 |
+| `pairs.csv` | instance_id, pair, patch_1, patch_2 | 1 | 2–5 |
+| `static_pairs.csv` | instance_id, pair, identical | 2 | 3 |
+| `changed_functions.csv` | instance_id, patch, file, function, change | 2 | 3 |
+| `benchmark.csv` | instance_id, patch, passed, failed_tests | 3 | – |
+| `roles.csv` | instance_id, pair, role, outcome_class | 3 | 5 |
+| `targets.csv` | instance_id, pair, rank, file, function, patch, trace_length | 3 | 4, 5 |
+| `devsuite/<instance_id>/` | example tests, traces, differing developer tests | 3 | 4 |
+| `generation/<instance_id>/<pair>/` | prompt.txt, test_diff.py, trajectory.json | 4 | 5 |
+| `runs.csv` | instance_id, pair, verdict, steps, cost, seconds, prompt_version | 4 | – |
+| `tests.csv` | instance_id, pair, test, outcomes per version, stable, differs, flags | 5 | – |
+| `coverage.csv` | instance_id, pair, target, reached | 5 | – |
+| `pair_results.csv` | instance_id, pair, role, result, reason | 5 | – |
 
 ## 7. Prompt
 
-- **Base:** PatchDiff's system prompt and user prompt, kept as versioned templates.
-- **Added to PatchDiff's user prompt:**
-  - all targets of the pair, with a request for at least one test per target;
-  - the validity rules of section 6;
-  - how to use the environment and `difftest`;
-  - the two ways to finish.
-- **Not given:** the issue text, the test patch, the benchmark's test lists, which patch is gold, and which patch
-  passes.
-- **Version:** every run records the prompt version.
+The prompt consists of PatchDiff's system and user prompts, kept as versioned templates, with the following additions:
+
+- the list of all targets of the pair, with the instruction to write at least one test per target;
+- the validity rules V1–V3 and the instruction to use only inputs permitted by the signature, docstring, developer
+  tests and documentation;
+- the description of the container and the `difftest` command;
+- the two ways to finish: submit `/work/test_diff.py`, or report `NO_DIFFERENCE_FOUND` with a reason.
+
+The prompt version is recorded with every run.
 
 ## 8. Settings
 
 | Setting | Value |
 |---|---|
-| Model | `openai/gpt-6.1-sol` |
-| Agent limits | 150 steps, $1.00, 1 hour per run |
+| Tasks and pairs | 30 SWE-bench-Live lite tasks, 90 pairs |
+| Agent and model | mini-SWE-agent, `openai/gpt-6.1-sol` |
+| Agent limits per pair | 150 steps, $1.00, 1 hour |
 | Targets per pair | at most 10 |
-| Reruns in validation | 5 per version (base, Patch 1, Patch 2) |
+| Generation runs per pair | 1 |
+| Validation runs | 5 per version (base, Patch 1, Patch 2) |
 | Docker resources | 4 CPUs and 16 GB per container |
 | Seed | 0 (Patch 1 / Patch 2 order) |
-| Runs per pair | 1 |
 
-## 9. Threats to validity and what is left for later
+## 9. Threats to Validity
 
-- **One run per pair.** LLM generation is random; a single run can miss a difference that another run would find.
-  Repeated runs for stability are planned.
-- **One generator model**, from the same family as one of the agents (mini-SWE-agent uses gpt-6.1-sol). A model from
-  another family, or several, is planned.
-- **Five reruns** detect most flaky tests but not all; PatchDiff used 20.
-- **The validity check is a static heuristic.** It catches the listed patterns, not every invalid test, and can't
-  judge whether inputs are valid.
-- **Targets depend on the developer tests.** A changed function that no developer test reaches is targeted directly,
-  without an example of how to call it.
-- **The benchmark run is a new run** on our server; a patch's pass or fail can differ from earlier evaluations if a
-  test is nondeterministic.
-- **Left for the next part:** comparison with a PatchDiff baseline, labelling of the differences by two raters, and
-  the analysis of the results.
+**Internal validity.**
+- *One generation run per pair.* LLM output varies between runs, so a single run may miss a difference that another
+  run would find; repeated runs are needed to estimate this variation.
+- *Model dependence.* The detection rate of LLM-based differential testing depends on the model (Wang et al., 2026).
+  The generator model is a setting of the module and is recorded with every run.
+- *Flakiness.* Five runs per version detect most but not all flaky tests; PatchDiff uses 20.
+- *Static validity rules.* Rules V1–V3 capture recurring patterns of invalid tests, but neither every invalid test nor
+  the legitimacy of inputs.
+- *Benchmark run.* The pass/fail of a patch is computed once and may itself be affected by flaky benchmark tests.
+
+**Construct validity.**
+- *A valid difference is not a defect.* It shows that two patches behave differently, not which of them is correct;
+  PatchDiff could not decide the correctness of 66.2% of the analysed patches with differentiating tests (Wang et al.,
+  2026).
+- *Targets depend on the developer tests.* A changed function that no developer test reaches is targeted directly,
+  without an example of how it is called.
+- *Exclusion of the test patch.* It protects the positive controls but withholds the most relevant examples, which may
+  lower sensitivity compared with PatchDiff.
+
+**External validity.**
+- *Scope.* The study covers 30 Python tasks from SWE-bench-Live lite and two agents; results may differ for other
+  languages, benchmarks and agents.
 
 ## References
 
-- McKeeman, W. M. (1998). Differential testing for software. *Digital Technical Journal*, 10(1), 100–107.
-  (not read in full)
+- Aleithan, R., Xue, H., Mohajer, M. M., Nnorom, E., Uddin, G., & Wang, S. (2024). SWE-Bench+: Enhanced coding
+  benchmark for LLMs. arXiv:2410.06992. https://arxiv.org/abs/2410.06992
+- Barr, E. T., Harman, M., McMinn, P., Shahbaz, M., & Yoo, S. (2015). The oracle problem in software testing: A survey.
+  *IEEE Transactions on Software Engineering*, 41(5), 507–525. https://doi.org/10.1109/TSE.2014.2372785
+- Etemadi, K., Mohammadi, B., Su, Z., & Monperrus, M. (2025). Mokav: Execution-driven differential testing with LLMs.
+  *Journal of Systems and Software*, 230, 112571. https://doi.org/10.1016/j.jss.2025.112571
+- Gulzar, M. A., Zhu, Y., & Han, X. (2019). Perception and practices of differential testing. *ICSE-SEIP 2019*, 71–80.
+  https://doi.org/10.1109/icse-seip.2019.00016
+- Jimenez, C. E., Yang, J., Wettig, A., Yao, S., Pei, K., Press, O., & Narasimhan, K. (2024). SWE-bench: Can language
+  models resolve real-world GitHub issues? *ICLR 2024*. https://arxiv.org/abs/2310.06770
+- Kang, S., Yoon, J., & Yoo, S. (2023). Large language models are few-shot testers: Exploring LLM-based general bug
+  reproduction. *ICSE 2023*. https://doi.org/10.1109/ICSE48619.2023.00194
+- Li, T.-O., Zong, W., Wang, Y., Tian, H., Wang, Y., Cheung, S.-C., & Kramer, J. (2023). Nuances are the key: Unlocking
+  ChatGPT to find failure-inducing tests with differential prompting. *ASE 2023*, 14–26.
+  https://doi.org/10.1109/ASE56229.2023.00089
 - Luo, Q., Hariri, F., Eloussi, L., & Marinov, D. (2014). An empirical analysis of flaky tests. *FSE 2014*, 643–653.
-  https://doi.org/10.1145/2635868.2635920 (not read in full)
+  https://doi.org/10.1145/2635868.2635920
+- Lukasczyk, S., & Fraser, G. (2022). Pynguin: Automated unit test generation for Python. *ICSE 2022 Companion*.
+  https://doi.org/10.1145/3510454.3516829
+- Martinez, M., Durieux, T., Sommerard, R., Xuan, J., & Monperrus, M. (2017). Automatic repair of real bugs in Java: A
+  large-scale experiment on the Defects4J dataset. *Empirical Software Engineering*, 22, 1936–1964.
+  https://doi.org/10.1007/s10664-016-9470-4
+- Mündler, N., Müller, M. N., He, J., & Vechev, M. (2024). SWT-Bench: Testing and validating real-world bug-fixes with
+  code agents. *NeurIPS 2024*. https://arxiv.org/abs/2406.12952
+- Pizzorno, J. A., & Berger, E. D. (2025). CoverUp: Effective high coverage test generation for Python. *Proceedings of
+  the ACM on Software Engineering*, 2(FSE), 2897–2919. https://doi.org/10.1145/3729398
 - Qi, Z., Long, F., Achour, S., & Rinard, M. (2015). An analysis of patch plausibility and correctness for
   generate-and-validate patch generation systems. *ISSTA 2015*, 24–36. https://doi.org/10.1145/2771783.2771791
-  (not read in full)
+- Rao, N., Gilbert, E., Green, H., Ramananandro, T., Swamy, N., Le Goues, C., & Fakhoury, S. (2025). DiffSpec:
+  Differential testing with LLMs using natural language specifications and code artifacts. arXiv:2410.04249.
+  https://arxiv.org/abs/2410.04249
 - Roy, C. K., Cordy, J. R., & Koschke, R. (2009). Comparison and evaluation of code clone detection techniques and
   tools: A qualitative approach. *Science of Computer Programming*, 74(7), 470–495.
   https://doi.org/10.1016/j.scico.2009.02.007
 - Smith, E. K., Barr, E. T., Le Goues, C., & Brun, Y. (2015). Is the cure worse than the disease? Overfitting in
-  automated program repair. *ESEC/FSE 2015*, 532–543. https://doi.org/10.1145/2786805.2786825 (not read in full)
+  automated program repair. *ESEC/FSE 2015*, 532–543. https://doi.org/10.1145/2786805.2786825
 - Spadini, D., Aniche, M., Bruntink, M., & Bacchelli, A. (2017). To mock or not to mock? An empirical study on mocking
-  practices. *MSR 2017*, 402–412. https://doi.org/10.1109/MSR.2017.61 (not read in full)
+  practices. *MSR 2017*, 402–412. https://doi.org/10.1109/MSR.2017.61
 - Wang, Y., Pradel, M., & Liu, Z. (2026). Are "solved issues" in SWE-bench really solved correctly? An empirical study.
   *ICSE 2026*. https://doi.org/10.1145/3744916.3764576
-- Xin, Q., & Reiss, S. P. (2017). Identifying test-suite-overfitted patches through test case generation. *ISSTA 2017*, 226–236.
-  https://doi.org/10.1145/3092703.3092718 (not read in full)
+- Xin, Q., & Reiss, S. P. (2017). Identifying test-suite-overfitted patches through test case generation. *ISSTA 2017*,
+  226–236. https://doi.org/10.1145/3092703.3092718
 - Xiong, Y., Liu, X., Zeng, M., Zhang, L., & Huang, G. (2018). Identifying patch correctness in test-based program
-  repair. *ICSE 2018*, 789–799. https://doi.org/10.1145/3180155.3180182 (not read in full)
-- Yang, J., Jimenez, C. E., Wettig, A., et al. (2024). SWE-agent: Agent-computer interfaces enable automated software
-  engineering. *NeurIPS 2024*. https://doi.org/10.52202/079017-1601 (not read in full)
-- Yu, B., Zhu, Y., He, P., et al. (2025). UTBoost: Rigorous evaluation of coding agents on SWE-Bench. *ACL 2025*,
+  repair. *ICSE 2018*, 789–799. https://doi.org/10.1145/3180155.3180182
+- Yang, J., Jimenez, C. E., Wettig, A., Lieret, K., Yao, S., Narasimhan, K., & Press, O. (2024). SWE-agent:
+  Agent-computer interfaces enable automated software engineering. *NeurIPS 2024*.
+  https://doi.org/10.52202/079017-1601
+- Yu, B., Zhu, Y., He, P., & Kang, D. (2025). UTBoost: Rigorous evaluation of coding agents on SWE-Bench. *ACL 2025*,
   3762–3774. https://doi.org/10.18653/v1/2025.acl-long.189
-- Zhang, L., He, S., Zhang, C., et al. (2025). SWE-bench goes live! *NeurIPS 2025*, 163347–163372.
+- Zhang, L., He, S., Zhang, C., Kang, Y., Li, B., et al. (2025). SWE-bench goes live! *NeurIPS 2025*, 163347–163372.
   https://doi.org/10.52202/085713-4923
 
 Figures are drawn by [`make_figures.py`](make_figures.py).
