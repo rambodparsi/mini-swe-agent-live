@@ -96,15 +96,17 @@ PIPELINE = [
      ["patches/", "pairs.csv"]),
     ("2 · Static check", "Python", [("doc", "patches/, pairs.csv")],
      ["static_pairs.csv", "changed_functions.csv"]),
-    ("3 · Baseline runs", "Docker", [("doc", "patches/, static_pairs.csv, changed_functions.csv"),
-                                    ("field", "docker_image, test_cmds, rebuild_cmds"),
+    ("3 · Baseline runs", "Docker", [("doc", "patches/, pairs.csv"), ("doc", "static_pairs.csv, changed_functions.csv"),
+                                    ("field", "docker_image, test_cmds, rebuild_cmds, log_parser"),
                                     ("field", "test_patch, FAIL_TO_PASS, PASS_TO_PASS (3a)")],
-     ["benchmark.csv", "roles.csv", "targets.csv", "devsuite/"]),
-    ("4 · Generate", "Docker + LLM", [("doc", "pairs.csv, targets.csv, devsuite/"), ("given", "prompt templates"),
-                                     ("llm", "LLM agent")],
+     ["benchmark.csv", "roles.csv", "targets.csv", "devsuite/", "developer_differences.csv"]),
+    ("4 · Generate", "Docker + LLM", [("doc", "patches/, pairs.csv, targets.csv, devsuite/"),
+                                     ("field", "docker_image, test_cmds, rebuild_cmds"),
+                                     ("given", "prompt templates"), ("llm", "LLM agent")],
      ["generation/", "runs.csv"]),
-    ("5 · Validate", "Docker", [("doc", "generation/, patches/, targets.csv"), ("field", "docker_image, test_cmds")],
-     ["tests.csv", "pair_results.csv", "coverage.csv"]),
+    ("5 · Validate", "Docker", [("doc", "patches/, pairs.csv, roles.csv, targets.csv"), ("doc", "generation/"),
+                                ("field", "docker_image, test_cmds, rebuild_cmds")],
+     ["tests.csv", "coverage.csv", "pair_results.csv"]),
 ]
 
 
@@ -143,8 +145,9 @@ def pipeline():
 ARTIFACTS = [
     ("patches/", 0, [1, 2, 3, 4]), ("pairs.csv", 0, [1, 2, 3, 4]), ("static_pairs.csv", 1, [2]),
     ("changed_functions.csv", 1, [2]), ("benchmark.csv", 2, []), ("roles.csv", 2, [4]),
-    ("targets.csv", 2, [3, 4]), ("devsuite/", 2, [3]), ("generation/", 3, [4]), ("runs.csv", 3, []),
-    ("tests.csv", 4, []), ("pair_results.csv", 4, []), ("coverage.csv", 4, []),
+    ("targets.csv", 2, [3, 4]), ("devsuite/", 2, [3]), ("developer_differences.csv", 2, []),
+    ("generation/", 3, [4]), ("runs.csv", 3, []),
+    ("tests.csv", 4, []), ("coverage.csv", 4, []), ("pair_results.csv", 4, []),
 ]
 
 
@@ -180,7 +183,7 @@ STAGES = {
         "1 · Prepare", "Python",
         [("given", "config.yaml", ["instance ids, prediction files, normalization per agent, seed"]),
          ("given", "Agents' predictions", ["one model patch per instance and agent"]),
-         ("field", "Dataset", ["instance_id, repo, patch, test_patch"])],
+         ("field", "Dataset", ["instance_id, patch, test_patch"])],
         ["Take the gold patch from the dataset and each agent's patch from its predictions",
          "Normalize agent patches as configured: repair hunks whose trailing context lines were stripped; drop "
          "changes to files that test_patch also changes",
@@ -191,9 +194,11 @@ STAGES = {
     "F4_static": (
         "2 · Static check", "Python",
         [("doc", "patches/, pairs.csv", ["from stage 1"])],
-        ["Normalize the changed code: remove comments, whitespace outside string literals and line breaks; keep "
-         "the indentation of Python lines",
-         "A pair is identical when every normalized change and its neighbouring lines are equal (Type-1 clone)",
+        ["Only code files are compared; test and documentation files are excluded",
+         "Normalize the changed lines: drop comments and blank lines, join continuation lines, ignore whitespace "
+         "outside string literals; keep the indentation of Python lines",
+         "A pair is identical when both patches make the same normalized changes at the same places "
+         "(Type-1 clone)",
          "List the functions each patch adds, modifies or deletes"],
         [("static_pairs.csv", ["instance_id, pair, identical"]),
          ("changed_functions.csv", ["instance_id, patch, file, function, change"])]),
@@ -209,38 +214,43 @@ STAGES = {
          "3b  Developer suite: the repository's tests under base, Patch 1 and Patch 2, with call tracing and "
          "without test_patch",
          "Targets: the public entry points through which developer tests reach a function changed by either "
-         "patch; at most 10, shortest traces first"],
+         "patch; at most 10, shortest traces first",
+         "Developer tests whose outcome differs between Patch 1 and Patch 2 are recorded and not used as examples"],
         [("benchmark.csv", ["instance_id, patch, passed, failed_tests"]),
          ("roles.csv", ["instance_id, pair, role, outcome_class"]),
          ("targets.csv", ["instance_id, pair, rank, file, function, patch, trace_length"]),
-         ("devsuite/<instance_id>/", ["example tests, traces, differing developer tests"])]),
+         ("devsuite/<instance_id>/", ["example tests and traces, from tests with equal outcomes under both "
+                                      "patches"]),
+         ("developer_differences.csv", ["instance_id, pair, test, outcome_patch_1, outcome_patch_2"])]),
     "F6_generate": (
         "4 · Generate", "Docker + LLM",
-        [("doc", "pairs.csv, patches/", ["from stage 1"]),
+        [("doc", "patches/, pairs.csv", ["from stage 1"]),
          ("doc", "targets.csv, devsuite/", ["from stage 3"]),
+         ("field", "Dataset", ["docker_image, test_cmds, rebuild_cmds"]),
          ("given", "Prompt templates", ["prompt adapted from PatchDiff, versioned"]),
          ("llm", "LLM agent", ["mini-SWE-agent with gpt-6.1-sol"])],
         ["The agent works in a container with the base commit, both patched copies and difftest (Figure 8)",
          "It receives the targets, both patches, example tests and traces",
          "It first writes an analysis of where the two patches differ",
          "It writes tests, runs them under base, Patch 1 and Patch 2 with difftest and revises them",
-         "It ends with test_diff.py and a report per target, or NO_DIFFERENCE_FOUND and a reason"],
+         "It ends with test_diff.py or NO_DIFFERENCE_FOUND, and a report for every target"],
         [("generation/<instance_id>/<pair>/", ["prompt.txt, analysis.md, test_diff.py, target_report.json, "
                                                 "trajectory.json"]),
          ("runs.csv", ["instance_id, pair, verdict, steps, cost, seconds, prompt_version"])]),
     "F7_validate": (
         "5 · Validate", "Docker",
-        [("doc", "generation/", ["the submitted test files"]),
-         ("doc", "patches/, pairs.csv, targets.csv", ["from stages 1 and 3"]),
+        [("doc", "generation/", ["the submitted test files and reports"]),
+         ("doc", "patches/, pairs.csv", ["from stage 1"]),
+         ("doc", "roles.csv, targets.csv", ["from stage 3"]),
          ("field", "Dataset", ["docker_image, test_cmds, rebuild_cmds"])],
         ["Fresh containers: each test file runs 5 times under base, Patch 1 and Patch 2",
          "A test is stable when its 5 outcomes under a version are equal; it differs when it is stable under "
          "both patches with different outcomes",
-         "Each test is checked against the validity rules V1–V3",
+         "Each differing test is checked against the validity rules V1–V3 and marked if message-only",
          "Each test is traced to record the targets it reaches; each pair receives one result (Figure 9)"],
         [("tests.csv", ["instance_id, pair, test, outcomes per version, stable, differs, flags"]),
-         ("pair_results.csv", ["instance_id, pair, role, result, reason"]),
-         ("coverage.csv", ["instance_id, pair, target, reached"])]),
+         ("coverage.csv", ["instance_id, pair, target, reached"]),
+         ("pair_results.csv", ["instance_id, pair, role, result, reason"])]),
 }
 
 
@@ -282,7 +292,7 @@ def stage_figure(name: str):
 
 
 def generation_container():
-    fig, ax = figure(10.8, 5.1)
+    fig, ax = figure(10.8, 5.3)
     shape(ax, "container", 0.3, 0.3, 6.7, 4.3)
     ax.text(0.45, 0.5, "Docker container of one pair (stage 4)", va="center", fontsize=9, style="italic",
             color=MUTED)
@@ -305,10 +315,11 @@ def generation_container():
     ax.text(9.05, 1.38, "mini-SWE-agent, gpt-6.1-sol", ha="center", va="center", fontsize=8.5, color=MUTED)
     arrow(ax, 7.6, 1.1, 7.0, 1.1)
     arrow(ax, 7.0, 1.42, 7.6, 1.42)
-    ax.add_patch(Rectangle((7.6, 2.2), 2.9, 2.45, facecolor="#fef2f2", edgecolor="#b91c1c", linestyle=(0, (4, 3))))
+    ax.add_patch(Rectangle((7.6, 2.2), 2.9, 2.75, facecolor="#fef2f2", edgecolor="#b91c1c", linestyle=(0, (4, 3))))
     ax.text(7.75, 2.45, "Not given to the agent", fontsize=9.5, fontweight="bold", va="center", color="#7f1d1d")
     for i, line in enumerate(["test_patch", "FAIL_TO_PASS, PASS_TO_PASS", "problem_statement (issue text)",
-                              "which patch is gold", "which patch passes", "git history after the base commit"]):
+                              "which patch is gold", "which patch passes", "developer tests that differ",
+                              "git history after the base commit"]):
         ax.text(7.75, 2.8 + 0.3 * i, "×  " + line, fontsize=8.5, va="center", color="#7f1d1d")
     fig.savefig(FIGURES / "F8_generation_container.png", dpi=200)
     plt.close(fig)
@@ -316,7 +327,7 @@ def generation_container():
 
 def pair_result():
     fig, ax = figure(10.4, 5.1)
-    checks = [("Did a test run under at least one patch?", "error"),
+    checks = [("Did the agent report NO_DIFFERENCE_FOUND, or submit\na test file that runs under at least one patch?", "error"),
               ("Is there a stable test whose outcome differs\nbetween Patch 1 and Patch 2?", "no difference"),
               ("Does at least one of these tests\nfollow the validity rules V1–V3?", "flagged difference only")]
     y = 0.35
