@@ -5,6 +5,46 @@ This part takes the 300 SWE-bench-Live lite tasks, the gold patch and two agents
 (90 patch pairs) for differential test generation**. Every step is a script that makes its own tables and plots; each
 folder's README explains the results.
 
+## Sampling overview
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+flowchart TD
+    A["<b>300 tasks</b><br/>SWE-bench-Live lite"] -->|"gold fails: 26"| B
+
+    subgraph P1["Parts 1–2: tasks and agents"]
+        B["<b>274 gold-passing tasks</b><br/>66 repositories<br/>ami passes 145<br/>mini passes 122"]
+    end
+
+    B --> C
+
+    subgraph P3["Part 3: patch identity, per pair"]
+        C["<b>822 pairs</b> = 274 tasks × 3<br/>gold×mini, gold×ami, mini×ami<br/>classes: exact, Type-1, other place,<br/>Type-2, different, empty patch<br/>72 identical pairs"]
+    end
+
+    C --> D
+
+    subgraph P4["Part 4: outcome classes and filters"]
+        D["<b>Outcome classes</b><br/>both pass 92<br/>one passes 83<br/>none pass 99"]
+        D --> F["<b>Filters</b> drop 20 tasks<br/>all three patches identical: 6<br/>ami patch empty: 9<br/>ami environment failure: 2<br/>no Python change in gold: 3"]
+        F --> G["<b>254 tasks left</b><br/>both pass 84<br/>one passes 78 (mini 26, ami 52)<br/>none pass 92"]
+    end
+
+    G --> H
+
+    subgraph P5["Part 5: stratified, balanced sampling (seed 0)"]
+        H["<b>Strata</b><br/>both pass 10<br/>one passes 5 mini + 5 ami<br/>none pass 10"]
+        H --> I["<b>4 cells per class</b><br/>fix scope: one / several functions<br/>× FAIL_TO_PASS tests: one / several<br/>same mix in every class"]
+        I --> J["<b>Random draw per cell</b><br/>one task per repository per class<br/>no redraws"]
+    end
+
+    J --> K["<b>30 tasks · 90 pairs</b><br/>8 identical: negative controls<br/>6 Type-2, 76 different<br/>24 repositories"]
+    K --> L["Differential test generation"]
+```
+
+*How to read:* each box is a step, with its number of tasks or pairs; a label on an arrow is what leaves at that
+step. The grouped boxes are the folders below.
+
 ## Folders
 
 | Folder | What it does | Main files |
