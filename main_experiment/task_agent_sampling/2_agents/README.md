@@ -245,7 +245,7 @@ Median line similarity (T8):
    - The bands that all four categories fill well are 6–15 and 16–50 lines.
 2. **Repositories:** cap tasks per repository and category; conan and cfn-lint fill whole strata.
 3. **Patches identical to gold** (40 ami-agent, 12 mini-SWE-agent) and **identical mini–ami pairs** (17) are
-   equivalent at the code level (CPE L0). They need no differential tests: we can mark them now, and decide in the
+   equivalent at the code level (CPE L0). They need no differential test generation: we can mark them now, and decide in the
    analysis whether to keep them as controls or drop them.
 4. **Fix leakage:** ami-agent's similarity to gold in "ami only" suggests that some of its wins come from reproducing
    the merged fix. Record the similarity to gold for every sampled pair.
@@ -253,8 +253,8 @@ Median line similarity (T8):
 ## Limitations
 
 - **Similarity is measured on changed source lines.** It ignores formatting and order. Two patches with different
-  lines can still behave the same, and patches with similar lines can behave differently. The differential tests
-  decide that.
+  lines can still behave the same, and patches with similar lines can behave differently. Differential test
+  generation decides that.
 - **The two agents had different conditions:** ami-agent saw the failing-test names and hints, mini-SWE-agent did not.
 - **Each agent made one attempt per task,** and each result is a single evaluation.
 

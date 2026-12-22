@@ -16,12 +16,12 @@ so rerun it whenever part 3 changes. It needs pandas and matplotlib.
 |---|---|
 | `<class>.csv` (6 files) | one file per patch class: the tasks with a pair of that class, and which patches form it |
 | `all_tasks_by_classes.csv` | all 274 tasks: the class of each of the three pairs and the groups of identical patches |
-| `figures/pool_sizes.png` | pairs and tasks per class, and whether the class goes to differential tests |
+| `figures/pool_sizes.png` | pairs and tasks per class, and whether the class goes to differential test generation |
 | `figures/identical_groups.png` | tasks per group of identical patches |
 
 ## Files per class
 
-| File | Class | Tasks | Pairs | Differential tests |
+| File | Class | Tasks | Pairs | Differential test generation |
 |---|---|---|---|---|
 | [`exact.csv`](exact.csv) | exact | 12 | 12 | no: same code |
 | [`type1.csv`](type1.csv) | Type-1 | 54 | 60 | no: same code without comments and layout |
@@ -36,9 +36,9 @@ The class "no code change" has no pairs, so it has no file.
 
 *How to read:* one bar per class. The left panel counts pairs (822 = 274 tasks × 3 pairs); the right panel counts
 tasks with at least one pair of the class, so a task can be counted in several classes. Blue classes go to
-differential tests, grey ones do not.
+differential test generation, grey ones do not.
 
-- **Excluded from differential testing (90 pairs):**
+- **Excluded from differential test generation (90 pairs):**
   - Exact and Type-1 pairs cannot behave differently.
   - Empty-patch pairs would only test "fix vs no fix", which the benchmark's FAIL_TO_PASS tests already do.
 - **Kept (732 pairs):** same change in another place, Type-2 and different.
@@ -76,7 +76,7 @@ mini × ami).
 *How to read:* one bar per value of `identical_groups`, as task counts and shares of the 274 tasks. Patches in the
 same braces are identical. For example, `{gold, ami} {mini}` means ami's patch is identical to gold's and mini's
 patch differs. In 214 tasks (78%), no two patches are identical. In 60 tasks, at least one pair is identical and
-needs no differential test.
+needs no differential test generation.
 
 The outcome category of a task (both pass, mini only, ami only, both fail) is in
 [`2_agents/tables/tasks_agents.csv`](../../2_agents/tables/tasks_agents.csv).

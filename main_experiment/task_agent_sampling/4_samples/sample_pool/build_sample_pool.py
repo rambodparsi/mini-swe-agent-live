@@ -5,7 +5,7 @@ From part 3 (3_patches/tables/pairs.csv and tasks_groups.csv) it writes:
     <class>.csv                   one file per patch class: task_id, gold, mini, ami; a cell names the other patch(es)
                                   that this patch forms a pair of the class with; an empty cell means no such pair
     all_tasks_by_classes.csv      all 274 tasks: the class of each pair and the groups of identical patches
-    figures/pool_sizes.png        pairs and tasks per class, and whether the class goes to differential testing
+    figures/pool_sizes.png        pairs and tasks per class, and whether the class goes to differential test generation
     figures/identical_groups.png  tasks per group of identical patches
 
     python main_experiment/task_agent_sampling/4_samples/sample_pool/build_sample_pool.py      # from the repository root
@@ -64,7 +64,7 @@ def plot_pool_sizes(sizes: pd.DataFrame) -> None:
     fig.suptitle("Size of the sample pool per class", x=0.02, ha="left", fontsize=10)
     fig.tight_layout()
     fig.legend(handles=[plt.Rectangle((0, 0), 1, 1, color=KEPT), plt.Rectangle((0, 0), 1, 1, color=EXCLUDED)],
-               labels=["goes to differential tests", "no differential tests"], frameon=False, fontsize=8, ncol=2,
+               labels=["differential test generation", "no differential test generation"], frameon=False, fontsize=8, ncol=2,
                loc="upper center", bbox_to_anchor=(0.5, 0.0))
     fig.savefig(FIGURES / "pool_sizes.png", dpi=200, bbox_inches="tight")
     plt.close(fig)

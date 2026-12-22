@@ -385,7 +385,7 @@ CLASS_NOTES = {
         "studies use the same rule to call a generated patch correct without running it: identical to the developer "
         "patch after excluding whitespace, layout and comments "
         "([Liu et al. 2020](https://doi.org/10.1145/3377811.3380338)); PatchDiff skips pairs that are syntactically "
-        "identical without comments before it generates differential tests "
+        "identical without comments before differential test generation "
         "([Wang et al. 2026](https://doi.org/10.1145/3744916.3764576)). Here the change must "
         "also be made in the same place, judged by its neighbour lines. In Python, indentation is syntax and is kept."),
     "same change, other place": (
@@ -403,7 +403,7 @@ CLASS_NOTES = {
     "different": (
         f"None of the above. This covers Type-3 clones (statements added, changed or removed) and Type-4 clones, code "
         f"that does the same thing with a different text ({ROY}). Whether two different patches behave the same cannot "
-        "be decided from the text; that is what differential tests do "
+        "be decided from the text; that is what differential test generation is for "
         "([Wang et al. 2026](https://doi.org/10.1145/3744916.3764576)). The similarity score is the "
         "difflib.SequenceMatcher ratio that SWE-RL uses as its reward "
         "([Wei et al. 2025](https://arxiv.org/abs/2502.18449)), here on the tokens of the changed code."),

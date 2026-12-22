@@ -5,7 +5,7 @@ mini-SWE-agent, gold × ami-agent and mini-SWE-agent × ami-agent. Each pair fal
 "byte-identical" to "different". The comparison is static: only the text of the patches is used, nothing is applied
 or run.
 
-This tells us which pairs need no differential tests (identical code cannot behave differently) and which are near
+This tells us which pairs need no differential test generation (identical code cannot behave differently) and which are near
 misses worth a closer look. ami-agent's patches are the normalized ones evaluated on our server.
 
 ```bash
@@ -72,7 +72,7 @@ The classes are tested in this order, and a pair gets the first that fits.
 
 **Not judged here:** whether two different patches behave the same (a Type-4 or semantic clone,
 [Roy et al. 2009](https://doi.org/10.1016/j.scico.2009.02.007)). That needs running code. PatchDiff's differential
-tests ([Wang et al. 2026](https://doi.org/10.1145/3744916.3764576)) and our CPE labels do that for the pairs this step
+test generation ([Wang et al. 2026](https://doi.org/10.1145/3744916.3764576)) and our CPE labels do that for the pairs this step
 leaves.
 
 ### Groups per task
@@ -176,7 +176,7 @@ the 30 pairs above 0.9 still have the same test outcome.
 
 ### What this means for the next step
 
-- **The 72 identical pairs need no differential tests:** the same code cannot behave differently. They can be
+- **The 72 identical pairs need no differential test generation:** the same code cannot behave differently. They can be
   labelled equivalent statically (CPE level of identical code).
 - **The 18 near misses and the 30 different pairs with similarity above 0.9 are the cases to test first.** A few tokens
   decide the outcome in 5 of the 18.
