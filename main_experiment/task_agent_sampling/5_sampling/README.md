@@ -79,6 +79,53 @@ Run from the repository root. It reads `4_samples/sample_selection_process/filte
 | `figures/F1_cells.png` | pool and sample per cell and stratum |
 | `figures/F2_fix_size.png` | gold lines changed of every pool task, with the sampled tasks marked |
 
-## Results
+## Results (seed 0)
 
-To be written from the results of the run on our server.
+The 30 tasks are in [`sample.csv`](sample.csv) and [`sample_instances.txt`](sample_instances.txt). Every cell got its
+target number of tasks; no cell was short, so no task was moved
+([`T2b_moves.csv`](tables/T2b_moves.csv) is empty).
+
+### F1: pool and sample per cell
+
+![F1](figures/F1_cells.png)
+
+*How to read:* one panel per stratum, one bar per cell. Grey is the pool, blue the sample; "3 of 33" means 3 of the
+cell's 33 pool tasks were drawn. Every class has the same mix of cells, whatever its pool looks like.
+
+### F2: size of the gold fix
+
+![F2](figures/F2_fix_size.png)
+
+*How to read:* one dot per pool task, by the lines its gold patch changes (log scale); blue dots are the sampled tasks.
+
+| Stratum | Gold lines changed, median (pool → sample) | One function, % (pool → sample) | One test, % (pool → sample) | Repositories in sample |
+|---|---|---|---|---|
+| both pass | 10 → 7.5 | 54 → 50 | 71 → 50 | 10 |
+| one passes: mini | 13.5 → 10 | 50 → 60 | 58 → 60 | 5 |
+| one passes: ami | 29 → 18 | 33 → 40 | 35 → 40 | 5 |
+| none pass | 40 → 23 | 17 → 50 | 30 → 50 | 10 |
+
+- **The balanced mix narrows the size gap between classes.** In the pool, the median gold fix of "none pass" is four
+  times that of "both pass" (40 against 10 lines); in the sample it is three times (23 against 7.5). The gap does not
+  close, because fix scope and fix size are related but not the same.
+- **The largest fixes are not drawn:** the sample's largest fix is 217 lines (pool: 1,313). Very large fixes are rare
+  in every cell, so a draw of 1–3 tasks per cell seldom reaches them.
+- **Every task's weight** (its cell's pool size divided by its sample size) is in `sample.csv`: from 1 (the only mini
+  task with one function and several tests) to 19 ("none pass", several functions and several tests).
+
+### Pairs of the sample
+
+The 30 tasks give 90 pairs. 8 of them are identical (1 exact, 7 Type-1) and need no differential test generation;
+they can serve as negative controls. 6 pairs are Type-2 near misses. The other 76 are different.
+
+| Stratum | Exact | Type-1 | Type-2 | Different |
+|---|---|---|---|---|
+| both pass | 1 | 4 | 2 | 23 |
+| one passes: mini | 0 | 1 | 2 | 12 |
+| one passes: ami | 0 | 2 | 1 | 12 |
+| none pass | 0 | 0 | 1 | 29 |
+
+- **Repositories:** 24 in all. Streamlink appears 3 times (one per class) and cfn-lint, dynaconf, PyBaMM and conan
+  twice; within a class, no repository repeats.
+- **Overlap with the earlier PatchDiff sample:** 2 tasks, wireservice/csvkit-1274 and pybamm-team/PyBaMM-4644, both in
+  "both pass". Their earlier results give a check of the new test generation.
