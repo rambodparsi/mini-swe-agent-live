@@ -227,7 +227,7 @@ representation or a new function can be intended behaviour. They do not change t
 | message-only | the text of an exception message: under both patches the code raises an exception of the same type, and the test checks the message |
 | warning/log-only | a warning or a log record that one patch emits and the other does not, or emits with different text |
 | repr-only | the string representation (`str` or `repr`) of an object whose other observed values are equal under both patches |
-| missing-API | a function, class, attribute or argument of the project that one patch adds and the other lacks: under the other patch the test stops with an `ImportError`, `AttributeError` or `TypeError` on that name |
+| missing-API | a function, class, attribute, argument or command-line option of the project that one patch adds and the other lacks: under the other patch the test stops with an `ImportError` or `AttributeError` naming a project module, a `TypeError` for the call's arguments, or the command-line parser's usage error (`SystemExit: 2`) |
 
 **Validity rules.** A differing test is *valid* when it observes behaviour through the project's public interface. The
 rules are stated in the prompt and checked statically in stage 5.

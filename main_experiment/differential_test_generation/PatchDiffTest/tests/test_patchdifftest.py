@@ -88,11 +88,19 @@ def test_a(monkeypatch):
         ("V1", 2), ("V1", 7), ("V2", 10), ("V2", 11), ("V3", 14), ("V3", 15)]  # fmt: skip
 
 
-def test_marks():
-    assert marks("passed", {}, "failed", {"type": "Failed", "message": "Regex pattern did not match."}) == ["message-only"]
-    assert marks("error", {"type": "ImportError", "message": "cannot import name 'x'"}, "passed", {}) == ["missing-API"]
-    assert marks("passed", {}, "failed", {"type": "AssertionError", "code": "assert repr(v) == 'V(1)'"}) == ["repr-only"]
-    assert marks("passed", {}, "failed", {"type": "AssertionError", "code": "assert f(2) == 3"}) == []
+@pytest.mark.parametrize(
+    ("detail", "expected"),
+    [
+        ({"type": "Failed", "message": "Regex pattern did not match."}, ["message-only"]),
+        ({"type": "ImportError", "message": "ImportError: cannot import name 'x' from 'pkg.mod'"}, ["missing-API"]),
+        ({"type": "AttributeError", "message": "AttributeError: '_io.StringIO' object has no attribute 'buffer'"}, []),
+        ({"type": "SystemExit", "message": "SystemExit: 2"}, ["missing-API"]),
+        ({"type": "AssertionError", "code": "assert repr(v) == 'V(1)'"}, ["repr-only"]),
+        ({"type": "AssertionError", "code": "assert f(2) == 3"}, []),
+    ],
+)
+def test_marks(detail, expected):
+    assert marks("passed", {}, "error", detail, ["pkg"]) == expected
 
 
 def test_entry_points_take_the_shortest_trace():

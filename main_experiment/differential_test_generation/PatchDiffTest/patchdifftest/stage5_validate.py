@@ -109,7 +109,7 @@ def validate(cfg: Config, row: dict, pair: dict, targets: list[dict], dev_tests:
         (o_base, s_base), (o1, s1), (o2, s2) = (summary(data["versions"][v], test) for v in ("base", "1", "2"))
         differs = s1 and s2 and o1 != o2
         first = {v: data["versions"][v][0] for v in ("1", "2")}
-        test_marks = marks(o1, first["1"]["details"].get(test, {}), o2, first["2"]["details"].get(test, {})) if differs else []  # fmt: skip
+        test_marks = marks(o1, first["1"]["details"].get(test, {}), o2, first["2"]["details"].get(test, {}), inputs["project"]) if differs else []  # fmt: skip
         lines = source.splitlines()[span[1] - 1 : span[2]] if span else []
         similar, score = most_similar(TOKEN.findall("\n".join(lines)), dev_tests) if lines else ("", 0.0)
         tests.append(dict(base, test=test, outcome_base=o_base, outcome_patch_1=o1, outcome_patch_2=o2, stable_base=s_base,
