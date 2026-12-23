@@ -1,32 +1,32 @@
 # PatchDiffTest prompt, version v1
 
-The prompt as it is sent to the agent: the templates [`v1/system.j2`](v1/system.j2) (system message) and
-[`v1/instance.j2`](v1/instance.j2) (first user message), copied here unchanged. Stage 4 fills them in with
-[Jinja](https://jinja.palletsprojects.com/) for each pair (`render` in
+The prompt that the agent of stage 4 receives for each pair, written out as plain text. Parts in **[square brackets]**
+are filled in for each pair; everything else is sent word for word. The prompt comes from the templates
+[`v1/system.j2`](v1/system.j2) and [`v1/instance.j2`](v1/instance.j2), which stage 4 fills in (`render` in
 [`../patchdifftest/stage4_generate.py`](../patchdifftest/stage4_generate.py)). Why each part is there is explained in
-[`README.md`](README.md); a filled-in prompt is in
+[`README.md`](README.md); the prompt as rendered for one pair is in
 [`example_prompt_tablib_613_gold_mini.md`](example_prompt_tablib_613_gold_mini.md).
 
-## Placeholders
+## What fills the brackets
 
 | Placeholder | Filled with | From |
 |---|---|---|
-| `targets` | rank, file and function of each target; `example` is empty for a changed function that no developer test reaches | `devsuite/<instance_id>/<pair>/context.json` (stage 3) |
-| `patch_1`, `patch_2` | the code files of the two patches, in the pair's Patch 1 / Patch 2 order (no test or documentation files) | `patches/` and `pairs.csv` (stage 1) |
-| `examples` | the targets that have an example: the developer test's file, function and code, and the shortest call trace with each patch (`trace_1`, `trace_2`; `same_trace` when the two differ only in line numbers) | `context.json` (stage 3) |
-| `test_dir` | the folder where `difftest` places the test file | `context.json` (stage 3) |
-| `runner` | the pytest part of the task's first test command | dataset field `test_cmds` |
-| `project_example` | the project's first top-level module name followed by `.module`, for the V2 example | the repository at `base_commit` |
+| `[file] - [function]` in `<functions_to_test>` | the targets of the pair, ranked: entry points that developer tests reach first, then changed functions that no developer test reaches (marked as such); at most 10 | stage 3 (`targets.csv`, `devsuite/<instance_id>/<pair>/context.json`) |
+| `[the code files of Patch 1/2]` | the two patches in the pair's Patch 1 / Patch 2 order, without test and documentation files | stage 1 (`patches/`, `pairs.csv`) |
+| sections of `<developer_tests>` | for each target that developer tests reach: one developer test and its shortest call trace to a modified function; one trace when it is the same under both patches apart from line numbers, otherwise one per patch. The whole part is left out when no developer test reaches any target | stage 3 (`context.json`) |
+| `[project module]` | the project's first top-level module name followed by `.module` (in the V2 example) | the repository at `base_commit` |
+| `[test folder]` | the folder where `difftest` places the test file: the folder whose tests most often reach the changed code | stage 3 (`context.json`) |
+| `[pytest command]` | the pytest part of the task's first test command | dataset field `test_cmds` |
 
-## System message (`v1/system.j2`)
+## System message
 
 ~~~~text
 You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
 ~~~~
 
-## First user message (`v1/instance.j2`)
+## First user message
 
-~~~~jinja
+~~~~text
 Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
 
 <task>
@@ -38,43 +38,59 @@ Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is k
 </task>
 
 <functions_to_test>
-{% for t in targets -%}
-{{ t.rank }}. {{ t.file }} - {{ t.function }}{% if not t.example %} (changed by a patch; no developer test reaches it){% endif %}
-{% endfor -%}
+1. [file] - [function]
+2. [file] - [function]
+3. [file] - [function] (changed by a patch; no developer test reaches it)
+...
 </functions_to_test>
 
 <patch_1>
-{{ patch_1 }}
+[the code files of Patch 1, as a unified diff]
 </patch_1>
 
 <patch_2>
-{{ patch_2 }}
+[the code files of Patch 2, as a unified diff]
 </patch_2>
-{% if examples %}
+
 <developer_tests>
 Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
-{% for t in examples %}
-## {{ t.rank }}. {{ t.file }} - {{ t.function }}
 
-Example test ({{ t.example.file }} - {{ t.example.function }}):
+## 1. [file] - [function]
+
+Example test ([test file] - [test function]):
 ```python
-{{ t.example.code }}
+[code of the developer test]
 ```
-{% if t.same_trace %}
+
 Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
 ```
-{{ t.trace_1 }}```
-{% else %}{% if t.trace_1 %}
+File [test file], line [n], in [test function]
+    [code line]
+File [file], line [n], in [function]
+    [code line]
+File [file of the modified function], line [n], in [modified function]
+```
+
+## 2. [file] - [function]
+
+Example test ([test file] - [test function]):
+```python
+[code of the developer test]
+```
+
 Call trace with Patch 1 applied:
 ```
-{{ t.trace_1 }}```
-{% endif %}{% endif %}{% if t.trace_2 and not t.same_trace %}
+[trace]
+```
+
 Call trace with Patch 2 applied:
 ```
-{{ t.trace_2 }}```
-{% endif %}{% endfor %}
+[trace]
+```
+
+...
 </developer_tests>
-{% endif %}
+
 <rules>
 - Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
 - Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
@@ -82,7 +98,7 @@ Call trace with Patch 2 applied:
   - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
     Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
   - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
-    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("{{ project_example }}.helper", return_value=1)`.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("[project module].helper", return_value=1)`.
   - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
     Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
   `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
@@ -96,7 +112,7 @@ You work in a Linux shell. Each response explains briefly what you are doing and
 - /testbed: the repository before either patch. Do not modify it.
 - /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
 - /work: your working directory.
-- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as {{ test_dir }}/test_difftest.py (so the repository's conftest files apply), runs it with `{{ runner }}` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as [test folder]/test_difftest.py (so the repository's conftest files apply), runs it with `[pytest command]` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
 </environment>
 
 <finishing>
