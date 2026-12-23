@@ -1,0 +1,417 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py, with at least one test for each function to be tested. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. csvkit/cli.py - CSVKitUtility::run
+2. csvkit/cli.py - CSVKitUtility::__init__
+3. csvkit/utilities/csvclean.py - launch_new_instance
+4. csvkit/utilities/csvcut.py - launch_new_instance
+5. csvkit/utilities/csvformat.py - launch_new_instance
+6. csvkit/utilities/csvgrep.py - launch_new_instance
+7. csvkit/utilities/csvjoin.py - launch_new_instance
+8. csvkit/utilities/csvjson.py - launch_new_instance
+9. csvkit/utilities/csvlook.py - launch_new_instance
+10. csvkit/utilities/csvsort.py - launch_new_instance
+</functions_to_test>
+
+<patch_1>
+diff --git a/csvkit/utilities/in2csv.py b/csvkit/utilities/in2csv.py
+index c728fb6..0c3e001 100644
+--- a/csvkit/utilities/in2csv.py
++++ b/csvkit/utilities/in2csv.py
+@@ -26,6 +26,9 @@ class In2CSV(CSVKitUtility):
+     override_flags = ['f']
+ 
+     def add_arguments(self):
++        self.argparser.add_argument(
++            '--add-bom', action='store_true',
++            help='Add a UTF-8 byte order mark (BOM) to the output for Excel compatibility.')
+         self.argparser.add_argument(
+             metavar='FILE', nargs='?', dest='input_path',
+             help='The CSV file to operate on. If omitted, will accept input as piped data via STDIN.')
+@@ -139,6 +142,9 @@ class In2CSV(CSVKitUtility):
+         if filetype != 'dbf':
+             kwargs['column_types'] = self.get_column_types()
+ 
++        if self.args.add_bom:
++            self.output_file.write('\ufeff')
++
+         # Convert the file.
+         if (
+             filetype == 'csv'
+@@ -202,7 +208,7 @@ class In2CSV(CSVKitUtility):
+                     filename = '%s_%s.csv' % (base, sheet_name)
+                 else:
+                     filename = '%s_%d.csv' % (base, i)
+-                with open(filename, 'w') as f:
++                with open(filename, 'w', encoding='utf-8-sig' if self.args.add_bom else None) as f:
+                     table.to_csv(f, **self.writer_kwargs)
+ 
+         self.input_file.close()
+</patch_1>
+
+<patch_2>
+diff --git a/csvkit/cli.py b/csvkit/cli.py
+index 48a17d01..101407c9 100644
+--- a/csvkit/cli.py
++++ b/csvkit/cli.py
+@@ -12,6 +12,7 @@
+ import re
+ import sys
+ import warnings
++from codecs import BOM_UTF8
+ from glob import glob
+ from os.path import splitext
+ 
+@@ -134,6 +135,9 @@ def run(self):
+         if 'f' not in self.override_flags:
+             self.input_file = self._open_input_file(self.args.input_path)
+ 
++        if getattr(self.args, 'add_bom', False):
++            self.output_file.buffer.write(BOM_UTF8)
++
+         try:
+             with warnings.catch_warnings():
+                 if getattr(self.args, 'no_header_row', None):
+@@ -244,6 +248,10 @@ def _init_common_parser(self):
+                 '-l', '--linenumbers', dest='line_numbers', action='store_true',
+                 help='Insert a column of line numbers at the front of the output. Useful when piping to grep or as a '
+                      'simple primary key.')
++        if 'add-bom' not in self.override_flags:
++            self.argparser.add_argument(
++                '--add-bom', dest='add_bom', action='store_true',
++                help='Add the UTF-8 byte-order mark (BOM) to the output, for Excel compatibility')
+ 
+         # Input/Output
+         if 'zero' not in self.override_flags:
+diff --git a/csvkit/utilities/csvpy.py b/csvkit/utilities/csvpy.py
+index f0605998..4689553e 100644
+--- a/csvkit/utilities/csvpy.py
++++ b/csvkit/utilities/csvpy.py
+@@ -10,7 +10,7 @@
+ 
+ class CSVPy(CSVKitUtility):
+     description = 'Load a CSV file into a CSV reader and then drop into a Python shell.'
+-    override_flags = ['l', 'zero']
++    override_flags = ['l', 'zero', 'add-bom']
+ 
+     def add_arguments(self):
+         self.argparser.add_argument(
+diff --git a/csvkit/utilities/sql2csv.py b/csvkit/utilities/sql2csv.py
+index e40a5d1d..1918aa9a 100644
+--- a/csvkit/utilities/sql2csv.py
++++ b/csvkit/utilities/sql2csv.py
+@@ -8,7 +8,7 @@
+ class SQL2CSV(CSVKitUtility):
+     description = 'Execute a SQL query on a database and output the result to a CSV file.'
+     # Overrides all flags except --linenumbers, --verbose, --version.
+-    override_flags = ['f', 'b', 'd', 'e', 'H', 'I', 'K', 'L', 'p', 'q', 'S', 't', 'u', 'z', 'zero']
++    override_flags = ['f', 'b', 'd', 'e', 'H', 'I', 'K', 'L', 'p', 'q', 'S', 't', 'u', 'z', 'zero', 'add-bom']
+ 
+     def add_arguments(self):
+         self.argparser.add_argument(
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. csvkit/cli.py - CSVKitUtility::run
+
+Example test (tests/test_convert/test_fixed.py - TestFixed::test_fixed_no_inference):
+```python
+    def test_fixed_no_inference(self):
+        input_file = io.BytesIO(b'     1   2 3')
+
+        with stdin_as_string(input_file):
+            self.assertLines(['--no-inference', '-f', 'fixed', '--schema',
+                              'examples/testfixed_schema_no_inference.csv'], [
+                'a,b,c',
+                '1,2,3',
+            ])
+
+        input_file.close()
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/test_convert/test_fixed.py, line 29, in TestFixed::test_fixed_no_inference
+    self.assertLines(['--no-inference', '-f', 'fixed', '--schema',
+File tests/utils.py, line 95, in CSVKitTestCase::assertLines
+    lines = self.get_output_as_list(args)
+File tests/utils.py, line 66, in CSVKitTestCase::get_output_as_list
+    return self.get_output(args).split('\n')
+File tests/utils.py, line 55, in CSVKitTestCase::get_output
+    utility.run()
+File csvkit/cli.py, line 142, in CSVKitUtility::run
+    self.main()
+File csvkit/utilities/in2csv.py, line 90, in In2CSV::main
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_convert/test_fixed.py, line 29, in TestFixed::test_fixed_no_inference
+    self.assertLines(['--no-inference', '-f', 'fixed', '--schema',
+File tests/utils.py, line 95, in CSVKitTestCase::assertLines
+    lines = self.get_output_as_list(args)
+File tests/utils.py, line 66, in CSVKitTestCase::get_output_as_list
+    return self.get_output(args).split('\n')
+File tests/utils.py, line 55, in CSVKitTestCase::get_output
+    utility.run()
+File csvkit/cli.py, line 130, in CSVKitUtility::run
+```
+
+## 2. csvkit/cli.py - CSVKitUtility::__init__
+
+Example test (tests/test_convert/test_fixed.py - TestFixed::test_fixed_no_inference):
+```python
+    def test_fixed_no_inference(self):
+        input_file = io.BytesIO(b'     1   2 3')
+
+        with stdin_as_string(input_file):
+            self.assertLines(['--no-inference', '-f', 'fixed', '--schema',
+                              'examples/testfixed_schema_no_inference.csv'], [
+                'a,b,c',
+                '1,2,3',
+            ])
+
+        input_file.close()
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/test_convert/test_fixed.py, line 29, in TestFixed::test_fixed_no_inference
+    self.assertLines(['--no-inference', '-f', 'fixed', '--schema',
+File tests/utils.py, line 95, in CSVKitTestCase::assertLines
+    lines = self.get_output_as_list(args)
+File tests/utils.py, line 66, in CSVKitTestCase::get_output_as_list
+    return self.get_output(args).split('\n')
+File tests/utils.py, line 54, in CSVKitTestCase::get_output
+    utility = self.Utility(args, output_file)
+File csvkit/cli.py, line 86, in CSVKitUtility::__init__
+    self.add_arguments()
+File csvkit/utilities/in2csv.py, line 28, in In2CSV::add_arguments
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_convert/test_fixed.py, line 29, in TestFixed::test_fixed_no_inference
+    self.assertLines(['--no-inference', '-f', 'fixed', '--schema',
+File tests/utils.py, line 95, in CSVKitTestCase::assertLines
+    lines = self.get_output_as_list(args)
+File tests/utils.py, line 66, in CSVKitTestCase::get_output_as_list
+    return self.get_output(args).split('\n')
+File tests/utils.py, line 54, in CSVKitTestCase::get_output
+    utility = self.Utility(args, output_file)
+File csvkit/cli.py, line 86, in CSVKitUtility::__init__
+    self._init_common_parser()
+File csvkit/cli.py, line 159, in CSVKitUtility::_init_common_parser
+```
+
+## 3. csvkit/utilities/csvclean.py - launch_new_instance
+
+Example test (tests/test_utilities/test_csvclean.py - TestCSVClean::test_launch_new_instance):
+```python
+    def test_launch_new_instance(self):
+        with patch.object(sys, 'argv', [self.Utility.__name__.lower()] + self.default_args + ['examples/dummy.csv']):
+            launch_new_instance()
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_utilities/test_csvclean.py, line 48, in TestCSVClean::test_launch_new_instance
+    launch_new_instance()
+File csvkit/utilities/csvclean.py, line 119, in launch_new_instance
+    utility.run()
+File csvkit/cli.py, line 130, in CSVKitUtility::run
+```
+
+## 4. csvkit/utilities/csvcut.py - launch_new_instance
+
+Example test (tests/test_utilities/test_csvcut.py - TestCSVCut::test_launch_new_instance):
+```python
+    def test_launch_new_instance(self):
+        with patch.object(sys, 'argv', [self.Utility.__name__.lower(), 'examples/dummy.csv']):
+            launch_new_instance()
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_utilities/test_csvcut.py, line 13, in TestCSVCut::test_launch_new_instance
+    launch_new_instance()
+File csvkit/utilities/csvcut.py, line 61, in launch_new_instance
+    utility.run()
+File csvkit/cli.py, line 130, in CSVKitUtility::run
+```
+
+## 5. csvkit/utilities/csvformat.py - launch_new_instance
+
+Example test (tests/test_utilities/test_csvformat.py - TestCSVFormat::test_launch_new_instance):
+```python
+    def test_launch_new_instance(self):
+        with patch.object(sys, 'argv', [self.Utility.__name__.lower(), 'examples/dummy.csv']):
+            launch_new_instance()
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_utilities/test_csvformat.py, line 14, in TestCSVFormat::test_launch_new_instance
+    launch_new_instance()
+File csvkit/utilities/csvformat.py, line 106, in launch_new_instance
+    utility.run()
+File csvkit/cli.py, line 130, in CSVKitUtility::run
+```
+
+## 6. csvkit/utilities/csvgrep.py - launch_new_instance
+
+Example test (tests/test_utilities/test_csvgrep.py - TestCSVGrep::test_launch_new_instance):
+```python
+    def test_launch_new_instance(self):
+        with patch.object(sys, 'argv', [self.Utility.__name__.lower()] + self.default_args + ['examples/dummy.csv']):
+            launch_new_instance()
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_utilities/test_csvgrep.py, line 15, in TestCSVGrep::test_launch_new_instance
+    launch_new_instance()
+File csvkit/utilities/csvgrep.py, line 87, in launch_new_instance
+    utility.run()
+File csvkit/cli.py, line 130, in CSVKitUtility::run
+```
+
+## 7. csvkit/utilities/csvjoin.py - launch_new_instance
+
+Example test (tests/test_utilities/test_csvjoin.py - TestCSVJoin::test_join_options):
+```python
+    def test_join_options(self):
+        for option in ('--left', '--right', '--outer'):
+            with self.subTest(option=option):
+                self.assertError(
+                    launch_new_instance,
+                    [option],
+                    'You must provide join column names when performing an outer join.',
+                )
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_utilities/test_csvjoin.py, line 33, in TestCSVJoin::test_join_options
+    self.assertError(
+File tests/utils.py, line 81, in CSVKitTestCase::assertError
+    launch_new_instance()
+File csvkit/utilities/csvjoin.py, line 129, in launch_new_instance
+    utility.run()
+File csvkit/cli.py, line 130, in CSVKitUtility::run
+```
+
+## 8. csvkit/utilities/csvjson.py - launch_new_instance
+
+Example test (tests/test_utilities/test_csvjson.py - TestCSVJSON::test_latlon_options):
+```python
+    def test_latlon_options(self):
+        for option, message in (
+            ('lat', '--lon is required whenever --lat is specified.'),
+            ('lon', '--lat is required whenever --lon is specified.'),
+            ('crs', '--crs is only allowed when --lat and --lon are also specified.'),
+            ('type', '--type is only allowed when --lat and --lon are also specified.'),
+            ('geometry', '--geometry is only allowed when --lat and --lon are also specified.'),
+        ):
+            with self.subTest(option=option):
+                self.assertError(launch_new_instance, [f'--{option}', 'value'], message)
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_utilities/test_csvjson.py, line 33, in TestCSVJSON::test_latlon_options
+    self.assertError(launch_new_instance, [f'--{option}', 'value'], message)
+File tests/utils.py, line 81, in CSVKitTestCase::assertError
+    launch_new_instance()
+File csvkit/utilities/csvjson.py, line 294, in launch_new_instance
+    utility.run()
+File csvkit/cli.py, line 130, in CSVKitUtility::run
+```
+
+## 9. csvkit/utilities/csvlook.py - launch_new_instance
+
+Example test (tests/test_utilities/test_csvlook.py - TestCSVLook::test_launch_new_instance):
+```python
+    def test_launch_new_instance(self):
+        with patch.object(sys, 'argv', [self.Utility.__name__.lower(), 'examples/dummy.csv']):
+            launch_new_instance()
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_utilities/test_csvlook.py, line 19, in TestCSVLook::test_launch_new_instance
+    launch_new_instance()
+File csvkit/utilities/csvlook.py, line 71, in launch_new_instance
+    utility.run()
+File csvkit/cli.py, line 130, in CSVKitUtility::run
+```
+
+## 10. csvkit/utilities/csvsort.py - launch_new_instance
+
+Example test (tests/test_utilities/test_csvsort.py - TestCSVSort::test_launch_new_instance):
+```python
+    def test_launch_new_instance(self):
+        with patch.object(sys, 'argv', [self.Utility.__name__.lower(), 'examples/dummy.csv']):
+            launch_new_instance()
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_utilities/test_csvsort.py, line 14, in TestCSVSort::test_launch_new_instance
+    launch_new_instance()
+File csvkit/utilities/csvsort.py, line 77, in launch_new_instance
+    utility.run()
+File csvkit/cli.py, line 130, in CSVKitUtility::run
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("csvkit.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/test_utilities/test_difftest.py (so the repository's conftest files apply), runs it with `pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>
