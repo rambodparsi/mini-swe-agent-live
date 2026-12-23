@@ -9,6 +9,7 @@
 `--only <instance_id>` (repeatable) limits a stage to some tasks; finished work is skipped unless `--force`.
 """
 
+import logging
 import sys
 from pathlib import Path
 
@@ -18,10 +19,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from patchdifftest import stage1_prepare, stage2_static, stage3_baseline, stage4_generate, stage5_validate  # noqa: E402
 from patchdifftest.common import MODULE, Config  # noqa: E402
 
+import minisweagent  # noqa: E402,F401  (sets its logger to DEBUG on import, so it comes first)
+
+logging.getLogger("minisweagent").setLevel(logging.WARNING)  # the panel shows the containers; keep mini's warnings
 app = typer.Typer(add_completion=False)
 CONFIG = typer.Option(MODULE / "config.yaml", "--config")
 ONLY = typer.Option([], help="instance ids (default: the instances file of the config)")
-WORKERS = typer.Option(1, help="tasks or pairs in parallel")
+WORKERS = typer.Option(None, help="parallel containers (default: workers in the config)")
 FORCE = typer.Option(False, help="redo finished work")
 
 
@@ -40,20 +44,23 @@ def static(config: Path = CONFIG, only: list[str] = ONLY):
 @app.command()
 def baseline(config: Path = CONFIG, only: list[str] = ONLY, workers: int = WORKERS, force: bool = FORCE):
     """Stage 3 (Docker): benchmark run, developer suite with traces, roles, targets."""
-    stage3_baseline.run(Config.load(config, only), workers, force)
+    cfg = Config.load(config, only)
+    stage3_baseline.run(cfg, workers or cfg.workers, force)
 
 
 @app.command()
 def generate(config: Path = CONFIG, only: list[str] = ONLY, workers: int = WORKERS, force: bool = FORCE,
              prompts_only: bool = typer.Option(False, help="write the prompts without running the agent")):  # fmt: skip
     """Stage 4 (Docker + LLM): one agent run per pair."""
-    stage4_generate.run(Config.load(config, only), workers, force, prompts_only)
+    cfg = Config.load(config, only)
+    stage4_generate.run(cfg, workers or cfg.workers, force, prompts_only)
 
 
 @app.command()
 def validate(config: Path = CONFIG, only: list[str] = ONLY, workers: int = WORKERS, force: bool = FORCE):
     """Stage 5 (Docker): reruns, validity, marks, coverage, pair results."""
-    stage5_validate.run(Config.load(config, only), workers, force)
+    cfg = Config.load(config, only)
+    stage5_validate.run(cfg, workers or cfg.workers, force)
 
 
 if __name__ == "__main__":

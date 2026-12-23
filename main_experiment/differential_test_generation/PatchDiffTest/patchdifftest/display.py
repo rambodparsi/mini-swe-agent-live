@@ -1,0 +1,119 @@
+"""Progress of stages 3-5, adapted from swe-patch-evaluator's display: on a terminal a live panel (progress bar, result
+counts, one row per running job); otherwise, e.g. in a log file, one line per finished job. `run_jobs` runs the jobs
+in parallel: a job that raises is counted as an error and written to results/errors_<stage>.txt, and the other jobs go
+on; Ctrl-C removes the containers this process started."""
+
+import queue
+import sys
+import threading
+import time
+import traceback
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Callable
+
+from rich.console import Console, Group
+from rich.live import Live
+from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeElapsedColumn, TimeRemainingColumn
+from rich.table import Table
+
+COLORS = {"error": "red", "passed": "green", "failed": "yellow", "tests": "green", "no_difference": "cyan",
+          "unfinished": "magenta", "valid difference": "green", "flagged difference only": "yellow",
+          "no difference": "cyan"}  # fmt: skip
+
+
+class Display:
+    def __init__(self, title: str, total: int, workers: int, skipped: int):
+        self.console, self.live_mode, self.lock = Console(), sys.stdout.isatty(), threading.Lock()
+        self.active: dict[int, tuple[str, str, float]] = {}
+        self.results, self.done = Counter(), 0
+        self.title, self.total, self.workers, self.skipped = title, total, workers, skipped
+        self.progress = Progress(TextColumn("[bold]{task.description}"), BarColumn(), MofNCompleteColumn(),
+                                 TextColumn("{task.percentage:>3.0f}%"), TimeElapsedColumn(), TextColumn("ETA"),
+                                 TimeRemainingColumn())  # fmt: skip
+        self.bar = self.progress.add_task(title, total=total)
+        self.live = Live(self.render(), console=self.console, refresh_per_second=2) if self.live_mode else None
+
+    def render(self):
+        counts = " · ".join(f"[{COLORS.get(k, 'white')}]{k} {v}[/]" for k, v in sorted(self.results.items()))
+        table = Table(expand=True, show_edge=False, header_style="bold")
+        for col in ("worker", "task", "job", "elapsed"):
+            table.add_column(col)
+        for w, (task, job, start) in sorted(self.active.items()):
+            table.add_row(str(w), task, job, time.strftime("%H:%M:%S", time.gmtime(time.time() - start)))
+        status = f" {counts or 'waiting for the first result'}  [dim]· {self.skipped} already done, skipped[/]"
+        return Group(self.progress, status, table)
+
+    def __enter__(self):
+        self.console.print(f"{self.title}: {self.total} jobs, {self.workers} workers, {self.skipped} already done")
+        if self.live:
+            self.live.start()
+            threading.Thread(target=self._tick, daemon=True).start()
+        return self
+
+    def _tick(self):
+        while self.live and self.live.is_started:
+            with self.lock:
+                self.live.update(self.render())
+            time.sleep(0.5)
+
+    def __exit__(self, *exc):
+        if self.live:
+            with self.lock:
+                self.live.update(self.render())
+            self.live.stop()
+        self.console.print(f"{self.title}: " + (", ".join(f"{k} {v}" for k, v in sorted(self.results.items())) or "nothing to do"))  # fmt: skip
+
+    def start(self, worker: int, task: str, job: str) -> None:
+        with self.lock:
+            self.active[worker] = (task, job, time.time())
+
+    def finished(self, worker: int, task: str, job: str, result: str) -> None:
+        with self.lock:
+            start = self.active.pop(worker, (task, job, time.time()))[2]
+            self.results[result] += 1
+            self.done += 1
+            self.progress.advance(self.bar)
+            if not self.live:
+                minutes = (time.time() - start) / 60
+                self.console.print(f"[{self.done}/{self.total}] {task} {job}: {result} ({minutes:.1f} min)")
+
+
+def run_jobs(title: str, jobs: list[tuple[str, str, Callable[[], str]]], workers: int, skipped: int, errors) -> None:
+    """jobs: (task, job name, function returning a result label). errors: path of the error log of this stage."""
+    from patchdifftest.box import remove_running
+
+    free = queue.Queue()
+    for w in range(1, workers + 1):
+        free.put(w)
+    log = []
+
+    def work(task, name, fn, display):
+        w = free.get()
+        display.start(w, task, name)
+        try:
+            result = fn()
+        except Exception as e:  # one failing job must not stop a run of hours; the error is logged
+            result = "error"
+            log.append(f"## {task} {name}\n{type(e).__name__}: {e}\n{traceback.format_exc()}\n")
+        finally:
+            free.put(w)
+        display.finished(w, task, name, result)
+
+    with Display(title, len(jobs), workers, skipped) as display, ThreadPoolExecutor(workers) as pool:
+        futures = [pool.submit(work, task, name, fn, display) for task, name, fn in jobs]
+        try:
+            for f in as_completed(futures):
+                f.result()
+        except KeyboardInterrupt:
+            for f in futures:
+                f.cancel()
+            remove_running()
+            raise
+        finally:
+            if log:
+                errors.parent.mkdir(parents=True, exist_ok=True)
+                with errors.open("a") as f:
+                    f.write(f"# {time.strftime('%Y-%m-%d %H:%M:%S')}\n" + "".join(log))
+    if log:
+        print(f"{len(log)} jobs failed; see {errors}")

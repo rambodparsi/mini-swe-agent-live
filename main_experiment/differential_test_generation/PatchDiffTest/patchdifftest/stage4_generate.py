@@ -2,7 +2,6 @@
 Figure 8). Writes generation/<instance_id>/<pair>/ (prompt.txt, analysis.md, test_diff.py, target_report.json,
 trajectory.json) and runs.csv."""
 
-import concurrent.futures
 import json
 import re
 import shutil
@@ -12,6 +11,7 @@ import yaml
 from jinja2 import StrictUndefined, Template
 
 from patchdifftest.box import DockerBox, setup_pair
+from patchdifftest.display import run_jobs
 from patchdifftest.common import (MODULE, Config, checkout, code_patch, pairs, patch_text, project_modules, read_csv,
                                   runner, split_diff, write_csv)  # fmt: skip
 
@@ -89,10 +89,10 @@ def generate(cfg: Config, row: dict, pair: dict) -> dict:
                 decoding=json.dumps(cfg.agent["model_kwargs"]))  # fmt: skip
 
 
-def run(cfg: Config, workers: int = 1, force: bool = False, prompts_only: bool = False) -> None:
+def run(cfg: Config, workers: int, force: bool = False, prompts_only: bool = False) -> None:
     rows = cfg.rows()
-    roles = {(r["instance_id"], r["pair"]): r["role"] for r in read_csv(cfg.out("roles.csv"))}
-    todo = [p for p in pairs(cfg) if force or not cfg.out("generation", p["instance_id"], p["pair"], "result.json").exists()]
+    done = lambda p: cfg.out("generation", p["instance_id"], p["pair"], "result.json").exists()  # noqa: E731
+    todo = [p for p in pairs(cfg) if force or not done(p)]
     if prompts_only:
         for p in todo:
             out = cfg.out("generation", p["instance_id"], p["pair"])
@@ -105,11 +105,11 @@ def run(cfg: Config, workers: int = 1, force: bool = False, prompts_only: bool =
     def one(p):
         result = generate(cfg, rows[p["instance_id"]], p)
         cfg.out("generation", p["instance_id"], p["pair"], "result.json").write_text(json.dumps(result, indent=2))
-        print(f"stage 4: {p['instance_id']} {p['pair']} ({roles.get((p['instance_id'], p['pair']))}): "
-              f"{result['verdict']}, {result['steps']} steps, ${result['cost']}")  # fmt: skip
+        return result["verdict"]
 
-    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        list(pool.map(one, todo))
+    jobs = [(p["instance_id"], p["pair"], lambda p=p: one(p)) for p in todo]
+    run_jobs("stage 4", jobs, workers, len(pairs(cfg)) - len(todo), cfg.out("errors_stage4.txt"))
     results = [json.loads(f.read_text()) for f in sorted(cfg.out("generation").glob("*/*/result.json"))]
     write_csv(cfg.out("runs.csv"), results, ["instance_id", "pair", "verdict", "exit_status", "steps", "cost", "seconds",
                                              "prompt_version", "model", "decoding"])  # fmt: skip
+    print(f"stage 4: {len(results)} runs, ${sum(r['cost'] for r in results):.2f} in all -> {cfg.out('runs.csv')}")

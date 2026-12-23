@@ -15,10 +15,19 @@ on a machine with Docker and access to the SWE-bench-Live images. Stage 4 needs 
 M=main_experiment/differential_test_generation/PatchDiffTest
 python $M/run.py prepare                     # 1 · patches/, pairs.csv
 python $M/run.py static                      # 2 · static_pairs.csv, changed_functions.csv
-python $M/run.py baseline --workers 4        # 3 · Docker: benchmark.csv, roles.csv, targets.csv, devsuite/, ...
-python $M/run.py generate --workers 4        # 4 · Docker + LLM: generation/, runs.csv
-python $M/run.py validate --workers 4        # 5 · Docker: tests.csv, coverage.csv, pair_results.csv
+python $M/run.py baseline --workers 12       # 3 · Docker: benchmark.csv, roles.csv, targets.csv, devsuite/, ...
+python $M/run.py generate --workers 12       # 4 · Docker + LLM: generation/, runs.csv
+python $M/run.py validate --workers 8        # 5 · Docker: tests.csv, coverage.csv, pair_results.csv
 ```
+
+Stages 3-5 run one job per container in parallel (stage 3: three benchmark runs and four developer-suite runs per
+task; stages 4 and 5: one job per pair). `--workers` sets how many containers run at once (default: `workers` in
+`config.yaml`, 8); each container gets 4 CPUs and 16 GB. Stage 5 measures stability over ten runs, so give it fewer
+workers than the machine has cores divided by 4, to keep timing-dependent tests from becoming flaky through load. On a
+terminal a live panel shows progress, result counts and the running jobs; in a log file each finished job is one
+line. A job that fails is counted as `error` and written to `results/errors_stage<N>.txt`; the others go on, and
+rerunning the stage retries only the unfinished jobs. Ctrl-C removes the containers of the run (labelled
+`patchdifftest=1`).
 
 `--only <instance_id>` (repeatable) limits a stage to some tasks; finished work is skipped unless `--force`. Stages 1
 and 2 rewrite their files for the selected tasks only, so run them for all tasks before the full run of stages 3–5.
@@ -39,6 +48,7 @@ and 2 rewrite their files for the selected tasks only, so run them for all tasks
 | `patchdifftest/traces.py` | trace decorators, entry points, example tests (stage 3b) |
 | `patchdifftest/box.py` | containers: rebuild, the pair container, network cut |
 | `patchdifftest/marks.py` | marks of differing tests (stage 5) |
+| `patchdifftest/display.py` | progress panel and parallel jobs (stages 3–5) |
 | `patchdifftest/stage1_prepare.py` … `stage5_validate.py` | the five stages |
 | `patchdifftest/container/` | scripts copied into each container: `dt_difftest.py` (the `difftest` command), `dt_plugin.py` (pytest plugin), `dt_trace.py` (trace decorator), `dt_validity.py` (rules V1–V3) |
 | `tests/` | tests of the parts that run without Docker |
@@ -53,5 +63,5 @@ and 2 rewrite their files for the selected tasks only, so run them for all tasks
   environment), in all stages.
 - Generated tests run with the pytest part of the task's first test command, cut from its text so that environment
   assignments, `runuser` and `poetry run`/`pdm run`/`hatch run` wrappers are kept (`common.runner`).
-- Stage 3 runs the developer suite four times per task (base, gold, mini, ami); with `--workers 4`, plan for about
-  as long as the benchmark evaluation of three runs.
+- Stage 3 runs seven containers per task (three benchmark runs, four developer-suite runs), 210 jobs for 30 tasks;
+  a slow suite occupies one worker, not a whole task's runs.

@@ -2,13 +2,14 @@
 Patch 1 and Patch 2, then once more under each patch with trace decorators on the targets. Writes tests.csv,
 coverage.csv and pair_results.csv (Design.md, Section 5.5 and Figure 9)."""
 
-import concurrent.futures
 import difflib
 import json
 import re
+import threading
 from collections import Counter
 
 from patchdifftest.box import DockerBox, put_files, setup_pair
+from patchdifftest.display import run_jobs
 from patchdifftest.common import Config, apply, base_file, checkout, code_patch, pairs, patch_text, read_csv, write_csv
 from patchdifftest.container.dt_validity import check
 from patchdifftest.marks import marks
@@ -129,28 +130,29 @@ def validate(cfg: Config, row: dict, pair: dict, targets: list[dict], dev_tests:
     return tests, coverage, outcome
 
 
-def run(cfg: Config, workers: int = 1, force: bool = False) -> None:
+def run(cfg: Config, workers: int, force: bool = False) -> None:
     rows = cfg.rows()
     roles = {(r["instance_id"], r["pair"]): r["role"] for r in read_csv(cfg.out("roles.csv"))}
     targets = read_csv(cfg.out("targets.csv"))
-    dev_cache = {}
+    folder = lambda p: cfg.out("generation", p["instance_id"], p["pair"])  # noqa: E731
+    generated = [p for p in pairs(cfg) if (folder(p) / "result.json").exists()]
+    todo = [p for p in generated if force or not (folder(p) / "validated.json").exists()]
+    dev_cache, lock = {}, threading.Lock()
 
     def one(p):
-        out = cfg.out("generation", p["instance_id"], p["pair"], "validated.json")
-        if out.exists() and not force:
-            return
-        if p["instance_id"] not in dev_cache:
-            dev_cache[p["instance_id"]] = developer_tests(checkout(cfg, rows[p["instance_id"]]))
+        with lock:
+            if p["instance_id"] not in dev_cache:
+                dev_cache[p["instance_id"]] = developer_tests(checkout(cfg, rows[p["instance_id"]]))
         mine = [t for t in targets if t["instance_id"] == p["instance_id"] and t["pair"] == p["pair"]]
         tests, coverage, outcome = validate(cfg, rows[p["instance_id"]], p, mine, dev_cache[p["instance_id"]])
-        out.write_text(json.dumps(dict(tests=tests, coverage=coverage, outcome=outcome), indent=2))
-        print(f"stage 5: {p['instance_id']} {p['pair']}: {outcome['result']}")
+        (folder(p) / "validated.json").write_text(json.dumps(dict(tests=tests, coverage=coverage, outcome=outcome), indent=2))
+        return outcome["result"]
 
-    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        list(pool.map(one, pairs(cfg)))
+    jobs = [(p["instance_id"], p["pair"], lambda p=p: one(p)) for p in todo]
+    run_jobs("stage 5", jobs, workers, len(generated) - len(todo), cfg.out("errors_stage5.txt"))
     tests, coverage, results = [], [], []
-    for p in pairs(cfg):
-        v = json.loads(cfg.out("generation", p["instance_id"], p["pair"], "validated.json").read_text())
+    for p in (p for p in generated if (folder(p) / "validated.json").exists()):
+        v = json.loads((folder(p) / "validated.json").read_text())
         tests += v["tests"]
         coverage += v["coverage"]
         results.append(dict(instance_id=p["instance_id"], pair=p["pair"], role=roles[(p["instance_id"], p["pair"])], **v["outcome"]))  # fmt: skip
@@ -160,4 +162,4 @@ def run(cfg: Config, workers: int = 1, force: bool = False) -> None:
                                             "reused"])  # fmt: skip
     write_csv(cfg.out("coverage.csv"), coverage, ["instance_id", "pair", "target", "reached"])
     write_csv(cfg.out("pair_results.csv"), results, ["instance_id", "pair", "role", "result", "reason"])
-    print(f"stage 5: {Counter(r['result'] for r in results)}")
+    print(f"stage 5: {len(results)} of {len(pairs(cfg))} pairs validated: {dict(Counter(r['result'] for r in results))}")

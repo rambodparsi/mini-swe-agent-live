@@ -14,6 +14,7 @@ from pathlib import Path
 from patchdifftest.common import MODULE
 
 HELPERS = MODULE / "patchdifftest" / "container"
+RUNNING: set[str] = set()  # containers of this process, removed on Ctrl-C
 PTH = r"""for d in $(find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type d \( -name site-packages -o -name dist-packages \) -print 2>/dev/null); do
 echo 'import sys; sys.path.append("/difftest"); import dt_trace' > "$d/difftest.pth"; done"""
 APPLY = "(git apply --whitespace=nowarn {diff} || patch --batch --fuzz=5 -p1 -i {diff})"
@@ -47,8 +48,10 @@ class DockerBox:
 
         shell = yaml.safe_load(get_config_path("swebench.yaml").read_text())["environment"]
         self.env = DockerEnvironment(image=image, cwd="/testbed", timeout=timeout, pull_timeout=docker["pull_timeout"],
-                                     container_timeout=f"{timeout + 7200}s", run_args=["--rm", *docker["run_args"]],
+                                     container_timeout=f"{timeout + 7200}s",
+                                     run_args=["--rm", "--label", "patchdifftest=1", *docker["run_args"]],
                                      env=shell.get("env", {}), interpreter=shell.get("interpreter", ["bash", "-c"]))  # fmt: skip
+        RUNNING.add(self.env.container_id)
 
     def execute(self, command: str, timeout: int | None = None, cwd: str = "/testbed") -> dict:
         return self.env.execute({"command": command}, cwd=cwd, timeout=timeout)
@@ -74,7 +77,15 @@ class DockerBox:
         subprocess.run([self.env.config.executable, "network", "disconnect", "bridge", self.env.container_id], capture_output=True)  # fmt: skip
 
     def cleanup(self) -> None:
+        RUNNING.discard(self.env.container_id)
         self.env.cleanup()
+
+
+def remove_running() -> None:
+    if RUNNING:
+        subprocess.run(["docker", "rm", "-f", *RUNNING], capture_output=True)
+        print(f"removed {len(RUNNING)} containers of this run")
+        RUNNING.clear()
 
 
 class LocalBox:

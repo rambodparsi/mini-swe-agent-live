@@ -30,6 +30,7 @@ class Config:
     repo_cache: Path
     agents: dict
     seed: int
+    workers: int
     max_targets: int
     max_entry_points_per_function: int
     reruns: int

@@ -2,7 +2,6 @@
 with each patch, with call tracing. Writes benchmark.csv, roles.csv, targets.csv, devsuite/, developer_differences.csv
 and benchmark_tests.csv."""
 
-import concurrent.futures
 import gzip
 import json
 import re
@@ -11,6 +10,7 @@ import time
 from patchdifftest.box import APPLY, DockerBox, check, put_files, start
 from patchdifftest.common import (PATCHES, Config, apply, base_file, checkout, code_patch, pairs, patch_text, read_csv,
                                   write_csv)  # fmt: skip
+from patchdifftest.display import run_jobs
 from patchdifftest.traces import clean, entry_points, full_name, instrument, rank_targets, test_dir, test_source
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -142,34 +142,56 @@ def pair_targets(cfg: Config, repo, instance: str, pair: dict, functions: list[d
     return targets, dict(test_dir=test_dir(stacks, base_ids), targets=context)
 
 
-def run(cfg: Config, workers: int = 1, force: bool = False) -> None:
+def benchmark_result(cfg: Config, instance: str, name: str) -> dict | None:
+    """A finished benchmark run: benchmark/<instance_id>/<patch>.json, or the patch's row of an older benchmark.json."""
+    path, legacy = cfg.out("benchmark", instance, f"{name}.json"), cfg.out("benchmark", instance, "benchmark.json")
+    if path.exists():
+        return json.loads(path.read_text())
+    if legacy.exists():
+        return next((r for r in json.loads(legacy.read_text()) if r["patch"] == name), None)
+    return None
+
+
+def run(cfg: Config, workers: int, force: bool = False) -> None:
+    """One job per container run: three benchmark runs and four developer-suite runs per task."""
     rows, all_pairs = cfg.rows(), pairs(cfg)
     functions = read_csv(cfg.out("changed_functions.csv"))
     static = {(s["instance_id"], s["pair"]): s["identical"] == "True" for s in read_csv(cfg.out("static_pairs.csv"))}
+    jobs, skipped = [], 0
 
-    def task(instance):
-        row, repo = rows[instance], checkout(cfg, rows[instance])
+    def bench(instance, name):
+        result = benchmark_run(cfg, rows[instance], name)
+        cfg.out("benchmark", instance, f"{name}.json").write_text(json.dumps(result, indent=2))
+        return "passed" if result["passed"] else "failed"
+
+    def suite(instance, name):
         funcs = [f for f in functions if f["instance_id"] == instance]
-        bench_file = cfg.out("benchmark", instance, "benchmark.json")
-        if force or not bench_file.exists():
-            bench = [benchmark_run(cfg, row, name) for name in PATCHES]
-            bench_file.write_text(json.dumps(bench, indent=2))
+        meta = suite_run(cfg, rows[instance], checkout(cfg, rows[instance]), name, funcs)
+        return "suite ran" if meta["tests"] else "suite: no tests"
+
+    for instance in sorted({p["instance_id"] for p in all_pairs}):
+        for name in PATCHES:
+            if force or benchmark_result(cfg, instance, name) is None:
+                jobs.append((instance, f"benchmark {name}", lambda i=instance, n=name: bench(i, n)))
+            else:
+                skipped += 1
         for name in ("base", *PATCHES):
             if force or not cfg.out("devsuite", instance, name, "meta.json").exists():
-                suite_run(cfg, row, repo, name, funcs)
-        print(f"stage 3: {instance} done")
-
-    ids = sorted({p["instance_id"] for p in all_pairs})
-    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        list(pool.map(task, ids))
+                jobs.append((instance, f"suite {name}", lambda i=instance, n=name: suite(i, n)))
+            else:
+                skipped += 1
+    run_jobs("stage 3", jobs, workers, skipped, cfg.out("errors_stage3.txt"))
     summarize(cfg, rows, all_pairs, functions, static)
 
 
 def summarize(cfg: Config, rows: dict, all_pairs: list[dict], functions: list[dict], static: dict) -> None:
-    bench, roles, targets, diffs, bench_tests = [], [], [], [], []
+    bench, roles, targets, diffs, bench_tests, incomplete = [], [], [], [], [], []
     for instance in sorted({p["instance_id"] for p in all_pairs}):
+        results = [benchmark_result(cfg, instance, name) for name in PATCHES]
+        if None in results or not all(cfg.out("devsuite", instance, v, "meta.json").exists() for v in ("base", *PATCHES)):
+            incomplete.append(instance)
+            continue
         row, repo = rows[instance], checkout(cfg, rows[instance])
-        results = json.loads(cfg.out("benchmark", instance, "benchmark.json").read_text())
         bench += results
         passed = {r["patch"]: r["passed"] for r in results}
         outcome_class = {2: "both pass", 1: "one passes", 0: "none pass"}[passed["mini"] + passed["ami"]]
@@ -199,3 +221,5 @@ def summarize(cfg: Config, rows: dict, all_pairs: list[dict], functions: list[di
                                                              "outcome_patch_1", "outcome_patch_2"])  # fmt: skip
     write_csv(cfg.out("benchmark_tests.csv"), bench_tests, ["instance_id", "test", "list", "exists_at_base"])
     print(f"stage 3: {len(roles)} pairs, {len(targets)} targets, {len(diffs)} developer tests that differ")
+    if incomplete:
+        print(f"stage 3: {len(incomplete)} tasks have unfinished runs and are left out: {' '.join(incomplete)}")
