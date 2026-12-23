@@ -53,11 +53,22 @@ class DockerBox:
     def execute(self, command: str, timeout: int | None = None, cwd: str = "/testbed") -> dict:
         return self.env.execute({"command": command}, cwd=cwd, timeout=timeout)
 
+    def _cp(self, src: str, dst: str) -> None:
+        p = subprocess.run([self.env.config.executable, "cp", src, dst], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise RuntimeError(f"docker cp {src} {dst} failed: {p.stderr.strip()}")
+
     def put(self, src: Path, dst: str) -> None:
-        subprocess.run([self.env.config.executable, "cp", str(src), f"{self.env.container_id}:{dst}"], check=True, capture_output=True)  # fmt: skip
+        """A file to the path dst; a folder with dst ending in /. : its contents into dst, which is created."""
+        if src.is_dir() and dst.endswith("/."):
+            self.execute(f"mkdir -p {dst[:-2]}", cwd="/")
+            self._cp(f"{src}/.", f"{self.env.container_id}:{dst[:-2]}")
+        else:
+            self._cp(str(src), f"{self.env.container_id}:{dst}")
 
     def get(self, src: str, dst: Path) -> None:
-        subprocess.run([self.env.config.executable, "cp", f"{self.env.container_id}:{src}", str(dst)], check=True, capture_output=True)  # fmt: skip
+        """A file to the path dst; with src ending in /. : the folder's contents into dst."""
+        self._cp(f"{self.env.container_id}:{src}", str(dst))
 
     def disconnect(self) -> None:
         subprocess.run([self.env.config.executable, "network", "disconnect", "bridge", self.env.container_id], capture_output=True)  # fmt: skip
