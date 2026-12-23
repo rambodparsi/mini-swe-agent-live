@@ -246,11 +246,11 @@ STAGES = {
          ("doc", "patches/, pairs.csv", ["from stage 1"]),
          ("doc", "roles.csv, targets.csv", ["from stage 3"]),
          ("field", "Dataset", ["docker_image, test_cmds, rebuild_cmds"])],
-        ["Fresh containers: each test file runs 10 times under base, Patch 1 and Patch 2",
+        ["A new container: each test file runs 10 times under base, Patch 1 and Patch 2",
          "A test is stable when its 10 outcomes under a version are equal; it differs when it is stable under "
          "both patches with different outcomes",
-         "Each differing test is checked against V1–V3 and marked if presentation-only; each test is matched to the most similar developer test",
-         "Each test is traced to record the targets it reaches; each pair receives one result (Figure 9)"],
+         "Each differing test is checked against V1–V3 and marked if minor; each test is matched to the most similar developer test",
+         "One traced run per patch records the targets each test reaches; each pair receives one result (Figure 9)"],
         [("tests.csv", ["instance_id, pair, test, outcomes per version, stable, differs, flags, marks, similar_developer_test"]),
          ("coverage.csv", ["instance_id, pair, target, reached"]),
          ("pair_results.csv", ["instance_id, pair, role, result, reason"])]),
@@ -299,8 +299,8 @@ def generation_container():
     shape(ax, "container", 0.3, 0.3, 6.7, 4.3)
     ax.text(0.45, 0.5, "Docker container of one pair (stage 4)", va="center", fontsize=9, style="italic",
             color=MUTED)
-    folders = [("/testbed", "base commit, read-only"), ("/patch1", "Patch 1 applied, read-only"),
-               ("/patch2", "Patch 2 applied, read-only"), ("/work", "analysis, tests, target report")]
+    folders = [("/testbed", "base commit, not to be modified"), ("/patch1", "Patch 1 applied, for reading"),
+               ("/patch2", "Patch 2 applied, for reading"), ("/work", "analysis, tests, target report")]
     for i, (t, body) in enumerate(folders):
         x, y = 0.6 + (i % 2) * 3.15, 0.8 + (i // 2) * 1.0
         ax.add_patch(Rectangle((x, y), 2.9, 0.78, facecolor="white", edgecolor=EDGE))

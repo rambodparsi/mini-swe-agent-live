@@ -1,0 +1,134 @@
+import json
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+import pytest
+
+MODULE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(MODULE))
+from patchdifftest.common import runner  # noqa: E402
+from patchdifftest.container.dt_validity import check  # noqa: E402
+from patchdifftest.marks import marks  # noqa: E402
+from patchdifftest.normalize import normalize  # noqa: E402
+from patchdifftest.static import changed_functions, identical  # noqa: E402
+from patchdifftest.traces import clean, entry_points, instrument  # noqa: E402
+
+BASE = "def f(x):\n    return x\n\n\nclass A:\n    def g(self):\n        return 1\n"
+PATCH = """diff --git a/m.py b/m.py
+--- a/m.py
++++ b/m.py
+@@ -1,2 +1,2 @@
+ def f(x):
+-    return x
++    return x + 1
+"""
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        (PATCH, PATCH, True),
+        (PATCH, PATCH.replace("x + 1", "x+1  # comment"), True),
+        (PATCH, PATCH.replace("    return x + 1", "        return x + 1"), False),
+        (PATCH, PATCH.replace("x + 1", "x + 2"), False),
+        (PATCH, PATCH.replace("x + 1", "'x  + 1'"), False),
+    ],
+)
+def test_identical_is_type1_with_python_indentation(a, b, expected):
+    assert identical(a, b) is expected
+
+
+def test_changed_functions_and_trace_decorator():
+    after = BASE.replace("return x\n", "return x + 1\n", 1)
+    assert changed_functions(PATCH, {"m.py": BASE}, {"m.py": after}) == [dict(file="m.py", function="f", change="modified")]
+    source, inserted = instrument(BASE, ["f", "A::g"])
+    assert inserted == [1, 7] and "    @dt_trace.trace(6, 'g')\n    def g" in source
+
+
+def test_normalize_repairs_context_and_drops_test_patch_files():
+    stripped = PATCH.replace("@@ -1,2 +1,2 @@", "@@ -1,3 +1,3 @@")
+    test_patch = "diff --git a/tests/t.py b/tests/t.py\n--- a/tests/t.py\n+++ b/tests/t.py\n"
+    patch, info = normalize(stripped + test_patch, test_patch, True, True)
+    assert info == {"restored_context_lines": 1, "dropped_files": ["tests/t.py"]} and patch.endswith("+    return x + 1\n \n")
+
+
+@pytest.mark.parametrize(
+    ("cmd", "expected"),
+    [
+        ('A=1 PYTHONPATH="/x${PYTHONPATH:+:$PYTHONPATH}" pytest -rA', 'A=1 PYTHONPATH="/x${PYTHONPATH:+:$PYTHONPATH}" pytest'),
+        ("runuser -u swebench -- pytest -rA", "runuser -u swebench -- pytest"),
+        ("hatch run test:unit -rA", "hatch run test:python -m pytest"),
+        ("poetry run python -c 'import sys,pytest; sys.exit(pytest.main())' -rA", "poetry run python -m pytest"),
+    ],
+)
+def test_runner_keeps_the_command_text(cmd, expected):
+    assert runner(cmd) == expected
+
+
+def test_validity_rules():
+    source = """import requests
+from pkg import mod, _helper
+from pkg.mod import Parser
+
+def test_a(monkeypatch):
+    p = Parser()
+    assert p._cache == {}
+    assert p._asdict() and self_ok()
+    monkeypatch.setattr("requests.get", lambda: 1)
+    monkeypatch.setattr(mod, "compute", lambda: 1)
+    mod.LIMIT = 3
+    import inspect
+    inspect.signature(Parser)
+    inspect.getsource(Parser)
+    open(mod.__file__).read()
+"""
+    assert [(f["rule"], f["line"]) for f in check(source, ["pkg"])] == [
+        ("V1", 2), ("V1", 7), ("V2", 10), ("V2", 11), ("V3", 14), ("V3", 15)]  # fmt: skip
+
+
+def test_marks():
+    assert marks("passed", {}, "failed", {"type": "Failed", "message": "Regex pattern did not match."}) == ["message-only"]
+    assert marks("error", {"type": "ImportError", "message": "cannot import name 'x'"}, "passed", {}) == ["missing-API"]
+    assert marks("passed", {}, "failed", {"type": "AssertionError", "code": "assert repr(v) == 'V(1)'"}) == ["repr-only"]
+    assert marks("passed", {}, "failed", {"type": "AssertionError", "code": "assert f(2) == 3"}) == []
+
+
+def test_entry_points_take_the_shortest_trace():
+    stacks = [
+        [["/r/tests/test_m.py", 3, "test_x", "f(1)"], ["/r/m.py", 1, "f", None]],
+        [["/r/tests/test_m.py", 6, "test_y", "A().g()"], ["/r/m.py", 6, "g", "return f(1)"], ["/r/m.py", 1, "f", None]],
+    ]
+    found = entry_points(clean(stacks, "/r", {}), lambda p: BASE if p == "m.py" else "def test_x():\n    f(1)\n")
+    assert {k: v["length"] for k, v in found.items()} == {("m.py", "f"): 1, ("m.py", "A::g"): 2}
+
+
+def test_difftest_runs_three_versions(tmp_path):
+    """dt_difftest on a two-file repository: base and Patch 1 return x, Patch 2 returns x + 1."""
+    repo, store = tmp_path / "repo", tmp_path / "store"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "m.py").write_text(BASE)
+    (repo / "tests" / "conftest.py").write_text("import sys; sys.path.insert(0, '.')\n")
+    store.mkdir()
+    with tarfile.open(store / "pristine.tar", "w") as tar:
+        for f in ("m.py", "tests/conftest.py"):
+            tar.add(repo / f, f)
+    for version, text in (("base", BASE), ("1", BASE), ("2", BASE.replace("return x\n", "return x + 1\n", 1))):
+        (store / "files" / version).mkdir(parents=True)
+        (store / "files" / version / "m.py").write_text(text)
+    for name in ("dt_difftest.py", "dt_plugin.py", "dt_trace.py", "dt_validity.py"):
+        (store / name).write_text((MODULE / "patchdifftest" / "container" / name).read_text())
+    config = dict(repo=str(repo), store=str(store), test_dir="tests", runner=f"{sys.executable} -m pytest",
+                  timeout=120, files=["m.py"], project=["m"])  # fmt: skip
+    (store / "config.json").write_text(json.dumps(config))
+    test = tmp_path / "test_diff.py"
+    test.write_text("import m\n\ndef test_f():\n    assert m.f(1) == 1\n\ndef test_same():\n    assert m.A().g() == 1\n")
+    env = {"DT_STORE": str(store), "PATH": "/usr/bin:/bin"}
+    out = subprocess.run([sys.executable, str(store / "dt_difftest.py"), str(test), "--runs", "2", "--json",
+                          str(tmp_path / "r.json")], env=env, capture_output=True, text=True)  # fmt: skip
+    data = json.loads((tmp_path / "r.json").read_text())
+    outcomes = {v: [r["outcomes"]["tests/test_difftest.py::test_f"] for r in runs] for v, runs in data["versions"].items()}
+    assert outcomes == {"base": ["passed"] * 2, "1": ["passed"] * 2, "2": ["failed"] * 2}, out.stdout + out.stderr
+    assert "1 of 2 tests have a different outcome" in out.stdout and (repo / "m.py").read_text() == BASE
+    assert not (repo / "tests" / "test_difftest.py").exists()

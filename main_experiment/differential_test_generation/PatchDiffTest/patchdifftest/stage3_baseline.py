@@ -1,0 +1,199 @@
+"""Stage 3, Baseline runs (Docker): 3a the benchmark tests of each patch; 3b the developer suite on the base commit and
+with each patch, with call tracing. Writes benchmark.csv, roles.csv, targets.csv, devsuite/, developer_differences.csv
+and benchmark_tests.csv."""
+
+import concurrent.futures
+import gzip
+import json
+import re
+import time
+
+from patchdifftest.box import APPLY, DockerBox, check, put_files, start
+from patchdifftest.common import (PATCHES, Config, apply, base_file, checkout, code_patch, pairs, patch_text, read_csv,
+                                  write_csv)  # fmt: skip
+from patchdifftest.traces import clean, entry_points, full_name, instrument, test_dir, test_source
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+STATUSES = ("PASSED", "FAILED", "SKIPPED", "ERROR", "XFAIL")
+ENV = "export DT_OUT=/difftest/out PYTEST_PLUGINS=dt_plugin PYTHONPATH=/difftest${PYTHONPATH:+:$PYTHONPATH}; "
+
+
+def parse_pytest_log(log: str) -> dict[str, str]:
+    """SWE-bench's pytest log parser: {test: status} from the -rA summary lines."""
+    out = {}
+    for line in ANSI.sub("", log).splitlines():
+        if line.startswith(STATUSES):
+            parts = (line.replace(" - ", " ") if line.startswith("FAILED") else line).split()
+            if len(parts) > 1:
+                out[parts[1]] = parts[0]
+    return out
+
+
+def benchmark_run(cfg: Config, row: dict, name: str) -> dict:
+    """3a: the patch and test_patch applied, rebuild_cmds, then test_cmds; passed when every FAIL_TO_PASS and
+    PASS_TO_PASS test passes (PASSED or XFAIL), as in the SWE-bench-Live evaluation."""
+    timeout, patch = cfg.docker["suite_timeout"], patch_text(cfg, row["instance_id"], name)
+    box, log, applied = DockerBox(row["docker_image"], cfg.docker, timeout), "", True
+    try:
+        put_files(box, {"patch.diff": patch, "test_patch.diff": row["test_patch"]}, "/tmp/pdt")
+        for diff, text in (("patch.diff", patch), ("test_patch.diff", row["test_patch"])):
+            if text.strip():
+                applied &= box.execute(APPLY.format(diff=f"/tmp/pdt/{diff}"), timeout=600)["returncode"] == 0
+        for c in row["rebuild_cmds"]:
+            box.execute(c, timeout=timeout)
+        for c in row["test_cmds"]:
+            log += box.execute(c, timeout=timeout)["output"] + "\n"
+    finally:
+        box.cleanup()
+    folder = cfg.out("benchmark", row["instance_id"])
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.log").write_text("\n".join(log.splitlines()[-2000:]) + "\n")
+    status = parse_pytest_log(log)
+    failed = [t for t in row["FAIL_TO_PASS"] + row["PASS_TO_PASS"] if status.get(t) not in ("PASSED", "XFAIL")]
+    return dict(instance_id=row["instance_id"], patch=name, passed=applied and not failed, applied=applied,
+                failed_tests=json.dumps(failed))  # fmt: skip
+
+
+def suite_run(cfg: Config, row: dict, repo, name: str, functions: list[dict]) -> dict:
+    """3b: the developer suite (test_cmds, no test_patch) on the base commit (name "base") or with one patch's code
+    files applied; each function the patch adds or modifies gets PatchDiff's trace decorator."""
+    patch = code_patch(patch_text(cfg, row["instance_id"], name)) if name != "base" else ""
+    after = apply(repo, patch) or {}
+    names = {}
+    for f in functions:
+        if f["patch"] == name and f["change"] != "deleted":
+            names.setdefault(f["file"], []).append(f["function"])
+    instrumented = {path: instrument(after[path], fs) for path, fs in names.items() if after.get(path)}
+    timeout, start_time = cfg.docker["suite_timeout"], time.time()
+    box, out = DockerBox(row["docker_image"], cfg.docker, timeout), cfg.out("devsuite", row["instance_id"], name)
+    try:
+        start(box, row, timeout)
+        if patch.strip():
+            put_files(box, {"patch.diff": patch}, "/tmp/pdt")
+            check(box.execute(APPLY.format(diff="/tmp/pdt/patch.diff"), timeout=600), f"{name} patch")
+        put_files(box, {p: s for p, (s, _) in instrumented.items()}, "/testbed")
+        box.execute("chmod -R a+rwX /difftest", cwd="/")
+        box.disconnect()
+        output = "".join(box.execute(ENV + c, timeout=timeout)["output"] + "\n" for c in row["test_cmds"])
+        out.mkdir(parents=True, exist_ok=True)
+        box.get("/difftest/out/.", out)
+    finally:
+        box.cleanup()
+    raw = [json.loads(x) for f in out.glob("traces.*.jsonl") for x in f.read_text().splitlines()]
+    for f in [*out.glob("traces.*.jsonl"), *out.glob("modules.*.txt")]:
+        f.unlink()
+    traces = clean(raw, "/testbed", {f"/testbed/{p}": ins for p, (_, ins) in instrumented.items()})
+    (out / "traces.json.gz").write_bytes(gzip.compress(json.dumps(traces).encode()))
+    (out / "run_output.txt").write_text("\n".join(output.splitlines()[-300:]) + "\n")
+    outcomes = json.loads((out / "outcomes.json").read_text()) if (out / "outcomes.json").exists() else {}
+    meta = dict(instance_id=row["instance_id"], version=name, tests=len(outcomes), traces=len(traces),
+                functions=sum(map(len, names.values())), seconds=round(time.time() - start_time))  # fmt: skip
+    (out / "meta.json").write_text(json.dumps(meta, indent=2))
+    return meta
+
+
+def load_version(cfg: Config, instance: str, name: str) -> tuple[dict, list]:
+    out = cfg.out("devsuite", instance, name)
+    outcomes = json.loads((out / "outcomes.json").read_text()) if (out / "outcomes.json").exists() else {}
+    return outcomes, json.loads(gzip.decompress((out / "traces.json.gz").read_bytes()))
+
+
+def pair_targets(cfg: Config, repo, instance: str, pair: dict, functions: list[dict]) -> tuple[list[dict], dict]:
+    """Targets of a pair (entry points by shortest trace, then unreached changed functions in diff order; at most
+    max_targets) and the prompt context (test folder, example test and traces per target)."""
+    sides, found, reached, stacks = (pair["patch_1"], pair["patch_2"]), {}, {}, []
+    for side, name in enumerate(sides, 1):
+        after = apply(repo, code_patch(patch_text(cfg, instance, name))) or {}
+        read = lambda p, a=after: a[p] if p in a else base_file(repo, p)  # noqa: E731
+        traces = load_version(cfg, instance, name)[1]
+        stacks += traces
+        for api, ep in entry_points(traces, read).items():
+            entry = found.setdefault(api, dict(file=api[0], function=api[1], length=ep["length"], sides=set(),
+                                               test=ep["test"], traces={}))  # fmt: skip
+            entry["sides"].add(side)
+            entry["traces"][side] = ep["trace"]
+            if ep["length"] < entry["length"]:
+                entry.update(length=ep["length"], test=ep["test"])
+        reached[side] = {(s[-1][0], full_name(read(s[-1][0]), s[-1][1], s[-1][2])) for s in traces}
+    ranked = sorted(found.values(), key=lambda e: (e["length"], e["file"], e["function"]))
+    for side, name in enumerate(sides, 1):
+        for f in functions:
+            key = (f["file"], f["function"])
+            if f["patch"] == name and f["change"] != "deleted" and key not in reached.get(side, set()) and key not in found:
+                same = [t for t in ranked if (t["file"], t["function"]) == key]
+                if same:
+                    same[0]["sides"].add(side)
+                else:
+                    ranked.append(dict(file=f["file"], function=f["function"], length=None, sides={side}, test=None, traces={}))  # fmt: skip
+    targets, context = [], []
+    for rank, t in enumerate(ranked[: cfg.max_targets], 1):
+        which = "both" if t["sides"] == {1, 2} else f"patch_{min(t['sides'])}"
+        targets.append(dict(instance_id=instance, pair=pair["pair"], rank=rank, file=t["file"], function=t["function"],
+                            patch=which, trace_length=t["length"] if t["length"] is not None else "",
+                            reached_by_developer_tests=t["test"] is not None))  # fmt: skip
+        example = None
+        if t["test"]:
+            example = dict(file=t["test"][0], function=t["test"][1], code=test_source(base_file(repo, t["test"][0]), t["test"][1]))  # fmt: skip
+        context.append(dict(rank=rank, file=t["file"], function=t["function"], example=example,
+                            trace_1=t["traces"].get(1), trace_2=t["traces"].get(2)))  # fmt: skip
+    base_ids = list(load_version(cfg, instance, "base")[0])
+    return targets, dict(test_dir=test_dir(stacks, base_ids), targets=context)
+
+
+def run(cfg: Config, workers: int = 1, force: bool = False) -> None:
+    rows, all_pairs = cfg.rows(), pairs(cfg)
+    functions = read_csv(cfg.out("changed_functions.csv"))
+    static = {(s["instance_id"], s["pair"]): s["identical"] == "True" for s in read_csv(cfg.out("static_pairs.csv"))}
+
+    def task(instance):
+        row, repo = rows[instance], checkout(cfg, rows[instance])
+        funcs = [f for f in functions if f["instance_id"] == instance]
+        bench_file = cfg.out("benchmark", instance, "benchmark.json")
+        if force or not bench_file.exists():
+            bench = [benchmark_run(cfg, row, name) for name in PATCHES]
+            bench_file.write_text(json.dumps(bench, indent=2))
+        for name in ("base", *PATCHES):
+            if force or not cfg.out("devsuite", instance, name, "meta.json").exists():
+                suite_run(cfg, row, repo, name, funcs)
+        print(f"stage 3: {instance} done")
+
+    ids = sorted({p["instance_id"] for p in all_pairs})
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        list(pool.map(task, ids))
+    summarize(cfg, rows, all_pairs, functions, static)
+
+
+def summarize(cfg: Config, rows: dict, all_pairs: list[dict], functions: list[dict], static: dict) -> None:
+    bench, roles, targets, diffs, bench_tests = [], [], [], [], []
+    for instance in sorted({p["instance_id"] for p in all_pairs}):
+        row, repo = rows[instance], checkout(cfg, rows[instance])
+        results = json.loads(cfg.out("benchmark", instance, "benchmark.json").read_text())
+        bench += results
+        passed = {r["patch"]: r["passed"] for r in results}
+        outcome_class = {2: "both pass", 1: "one passes", 0: "none pass"}[passed["mini"] + passed["ami"]]
+        outcomes = {v: load_version(cfg, instance, v)[0] for v in ("base", *PATCHES)}
+        at_base = {t.split(" ")[0] for t in outcomes["base"]}
+        bench_tests += [dict(instance_id=instance, test=t, list=lst, exists_at_base=t in at_base)
+                        for lst in ("FAIL_TO_PASS", "PASS_TO_PASS") for t in row[lst]]  # fmt: skip
+        funcs = [f for f in functions if f["instance_id"] == instance]
+        for pair in (p for p in all_pairs if p["instance_id"] == instance):
+            a, b = pair["patch_1"], pair["patch_2"]
+            role = "negative control" if static[(instance, pair["pair"])] else {
+                (True, True): "pass × pass", (False, False): "fail × fail"}.get((passed[a], passed[b]), "pass × fail")
+            roles.append(dict(instance_id=instance, pair=pair["pair"], role=role, outcome_class=outcome_class))
+            pair_rows, context = pair_targets(cfg, repo, instance, pair, funcs)
+            targets += pair_rows
+            folder = cfg.out("devsuite", instance, pair["pair"])
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "context.json").write_text(json.dumps(context, indent=2))
+            diffs += [dict(instance_id=instance, pair=pair["pair"], test=t, outcome_base=outcomes["base"].get(t, ""),
+                           outcome_patch_1=outcomes[a][t], outcome_patch_2=outcomes[b][t])
+                      for t in sorted(set(outcomes[a]) & set(outcomes[b])) if outcomes[a][t] != outcomes[b][t]]  # fmt: skip
+    write_csv(cfg.out("benchmark.csv"), bench, ["instance_id", "patch", "passed", "failed_tests"])
+    write_csv(cfg.out("roles.csv"), roles, ["instance_id", "pair", "role", "outcome_class"])
+    write_csv(cfg.out("targets.csv"), targets, ["instance_id", "pair", "rank", "file", "function", "patch",
+                                                "trace_length", "reached_by_developer_tests"])  # fmt: skip
+    write_csv(cfg.out("developer_differences.csv"), diffs, ["instance_id", "pair", "test", "outcome_base",
+                                                             "outcome_patch_1", "outcome_patch_2"])  # fmt: skip
+    write_csv(cfg.out("benchmark_tests.csv"), bench_tests, ["instance_id", "test", "list", "exists_at_base"])
+    print(f"stage 3: {len(roles)} pairs, {len(targets)} targets, {len(diffs)} developer tests that differ")

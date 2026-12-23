@@ -1,0 +1,67 @@
+"""pytest plugin, loaded with PYTEST_PLUGINS=dt_plugin (Python 3.8+, inside the container).
+
+Writes $DT_OUT/outcomes.json from the main process (also under xdist): {test id: outcome} with outcome passed, failed
+(an assertion failed), error (another exception, or a setup error) or skipped, and $DT_OUT/details.json: {test id:
+{type, message, line, code}} for tests that did not pass, where type and message describe the exception, and line and
+code give the last line of the test file in the traceback. A test file that cannot be imported is one entry, its path,
+with outcome error.
+"""
+
+import json
+import os
+import re
+from pathlib import Path
+
+import dt_trace  # noqa: F401  (makes dt_trace a builtin in every pytest process)
+
+_outcomes, _details = {}, {}
+_TYPE = re.compile(r"^([\w.]+(?:Error|Exception|Warning|Exit|Interrupt|Failed|Iteration)\w*|[\w.]*Error):")
+
+
+def _detail(report):
+    longrepr, out = report.longrepr, {"type": "", "message": "", "line": None, "code": ""}
+    crash = getattr(longrepr, "reprcrash", None)
+    text = crash.message if crash is not None else str(longrepr or "")
+    if crash is None:  # collection error: the exception is on the last "E   Type: message" line
+        found = [x[1:].strip() for x in text.splitlines() if x.startswith("E ") and _TYPE.match(x[1:].strip())]
+        text = found[-1] if found else text[-400:]
+    match = _TYPE.match(text.strip())
+    out["type"] = match.group(1).split(".")[-1] if match else ("AssertionError" if text.startswith("assert") else "")
+    out["message"] = text.strip()[:400]
+    test_file = report.nodeid.split("::")[0]
+    for entry in getattr(getattr(longrepr, "reprtraceback", None), "reprentries", []) or []:
+        loc = getattr(entry, "reprfileloc", None)
+        if loc is not None and str(loc.path).endswith(test_file):
+            out["line"] = loc.lineno
+            lines = [x for x in getattr(entry, "lines", []) if x.startswith(">")]
+            out["code"] = lines[-1][1:].strip()[:300] if lines else ""
+    return out
+
+
+def pytest_runtest_logreport(report):
+    if report.failed and report.when != "call":
+        _outcomes[report.nodeid], _details[report.nodeid] = "error", _detail(report)
+    elif report.when == "call":
+        outcome = report.outcome
+        if report.failed:
+            detail = _detail(report)
+            outcome = "failed" if detail["type"] in ("AssertionError", "Failed", "") else "error"
+            _details[report.nodeid] = detail
+        _outcomes[report.nodeid] = outcome
+    elif report.skipped and report.nodeid not in _outcomes:
+        _outcomes[report.nodeid] = "skipped"
+
+
+def pytest_collectreport(report):
+    if report.failed:
+        _outcomes[report.nodeid], _details[report.nodeid] = "error", _detail(report)
+
+
+def pytest_sessionfinish(session):
+    if hasattr(session.config, "workerinput"):
+        return
+    out = Path(os.environ["DT_OUT"])
+    for name, data in (("outcomes.json", _outcomes), ("details.json", _details)):
+        path = out / name
+        previous = json.loads(path.read_text()) if path.exists() else {}
+        path.write_text(json.dumps({**previous, **data}, indent=0, sort_keys=True))
