@@ -103,7 +103,9 @@ def patch_text(cfg: Config, instance: str, patch: str) -> str:
 
 
 def pairs(cfg: Config) -> list[dict]:
-    return read_csv(cfg.out("pairs.csv"))
+    """The pairs of pairs.csv whose task is selected (the instances file, or --only)."""
+    ids = set(cfg.ids())
+    return [p for p in read_csv(cfg.out("pairs.csv")) if p["instance_id"] in ids]
 
 
 def runner(test_cmd: str) -> str:

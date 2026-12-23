@@ -20,7 +20,8 @@ python $M/run.py generate --workers 4        # 4 · Docker + LLM: generation/, r
 python $M/run.py validate --workers 4        # 5 · Docker: tests.csv, coverage.csv, pair_results.csv
 ```
 
-`--only <instance_id>` (repeatable) limits a stage to some tasks; finished work is skipped unless `--force`.
+`--only <instance_id>` (repeatable) limits a stage to some tasks; finished work is skipped unless `--force`. Stages 1
+and 2 rewrite their files for the selected tasks only, so run them for all tasks before the full run of stages 3–5.
 `generate --prompts-only` writes the prompts without running the agent, to inspect them first.
 `python -m pytest $M/tests` runs the module's tests (no Docker needed).
 
@@ -31,7 +32,7 @@ python $M/run.py validate --workers 4        # 5 · Docker: tests.csv, coverage.
 | `Design.md`, `make_figures.py`, `figures/`, `references/` | the design, its figures and the cited papers |
 | `config.yaml` | settings (Design.md, Section 8) |
 | `run.py` | command line: one command per stage |
-| `prompts/v1/` | system and user prompt templates (Jinja), version `v1` |
+| `prompts/` | the prompt: templates of version `v1` in `v1/`, its design in `README.md`, the text in `prompt.md`, a rendered example |
 | `patchdifftest/common.py` | configuration, dataset, diff and repository helpers |
 | `patchdifftest/normalize.py` | normalization of agent patches (stage 1) |
 | `patchdifftest/static.py` | Type-1 identity and changed functions (stage 2) |
