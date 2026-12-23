@@ -11,7 +11,7 @@ import time
 from patchdifftest.box import APPLY, DockerBox, check, put_files, start
 from patchdifftest.common import (PATCHES, Config, apply, base_file, checkout, code_patch, pairs, patch_text, read_csv,
                                   write_csv)  # fmt: skip
-from patchdifftest.traces import clean, entry_points, full_name, instrument, test_dir, test_source
+from patchdifftest.traces import clean, entry_points, full_name, instrument, rank_targets, test_dir, test_source
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 STATUSES = ("PASSED", "FAILED", "SKIPPED", "ERROR", "XFAIL")
@@ -99,8 +99,8 @@ def load_version(cfg: Config, instance: str, name: str) -> tuple[dict, list]:
 
 
 def pair_targets(cfg: Config, repo, instance: str, pair: dict, functions: list[dict]) -> tuple[list[dict], dict]:
-    """Targets of a pair (entry points by shortest trace, then unreached changed functions in diff order; at most
-    max_targets) and the prompt context (test folder, example test and traces per target)."""
+    """Targets of a pair (traces.rank_targets: varied entry points first, at most max_targets) and the prompt context
+    (test folder, example test and traces per target)."""
     sides, found, reached, stacks = (pair["patch_1"], pair["patch_2"]), {}, {}, []
     for side, name in enumerate(sides, 1):
         after = apply(repo, code_patch(patch_text(cfg, instance, name))) or {}
@@ -109,32 +109,34 @@ def pair_targets(cfg: Config, repo, instance: str, pair: dict, functions: list[d
         stacks += traces
         for api, ep in entry_points(traces, read).items():
             entry = found.setdefault(api, dict(file=api[0], function=api[1], length=ep["length"], sides=set(),
-                                               test=ep["test"], traces={}))  # fmt: skip
+                                               test=ep["test"], reaches=ep["reaches"], traces={}))  # fmt: skip
             entry["sides"].add(side)
             entry["traces"][side] = ep["trace"]
             if ep["length"] < entry["length"]:
-                entry.update(length=ep["length"], test=ep["test"])
+                entry.update(length=ep["length"], test=ep["test"], reaches=ep["reaches"])
         reached[side] = {(s[-1][0], full_name(read(s[-1][0]), s[-1][1], s[-1][2])) for s in traces}
-    ranked = sorted(found.values(), key=lambda e: (e["length"], e["file"], e["function"]))
+    unreached = []
     for side, name in enumerate(sides, 1):
         for f in functions:
             key = (f["file"], f["function"])
             if f["patch"] == name and f["change"] != "deleted" and key not in reached.get(side, set()) and key not in found:
-                same = [t for t in ranked if (t["file"], t["function"]) == key]
+                same = [t for t in unreached if (t["file"], t["function"]) == key]
                 if same:
                     same[0]["sides"].add(side)
                 else:
-                    ranked.append(dict(file=f["file"], function=f["function"], length=None, sides={side}, test=None, traces={}))  # fmt: skip
+                    unreached.append(dict(file=f["file"], function=f["function"], length=None, sides={side}, test=None,
+                                          reaches=key, traces={}))  # fmt: skip
+    ranked = rank_targets(list(found.values()), unreached, cfg.max_targets, cfg.max_entry_points_per_function)
     targets, context = [], []
-    for rank, t in enumerate(ranked[: cfg.max_targets], 1):
+    for rank, t in enumerate(ranked, 1):
         which = "both" if t["sides"] == {1, 2} else f"patch_{min(t['sides'])}"
         targets.append(dict(instance_id=instance, pair=pair["pair"], rank=rank, file=t["file"], function=t["function"],
                             patch=which, trace_length=t["length"] if t["length"] is not None else "",
-                            reached_by_developer_tests=t["test"] is not None))  # fmt: skip
+                            reached_by_developer_tests=t["test"] is not None, reaches=" - ".join(t["reaches"])))  # fmt: skip
         example = None
         if t["test"]:
             example = dict(file=t["test"][0], function=t["test"][1], code=test_source(base_file(repo, t["test"][0]), t["test"][1]))  # fmt: skip
-        context.append(dict(rank=rank, file=t["file"], function=t["function"], example=example,
+        context.append(dict(rank=rank, file=t["file"], function=t["function"], reaches=" - ".join(t["reaches"]), example=example,
                             trace_1=t["traces"].get(1), trace_2=t["traces"].get(2)))  # fmt: skip
     base_ids = list(load_version(cfg, instance, "base")[0])
     return targets, dict(test_dir=test_dir(stacks, base_ids), targets=context)
@@ -192,7 +194,7 @@ def summarize(cfg: Config, rows: dict, all_pairs: list[dict], functions: list[di
     write_csv(cfg.out("benchmark.csv"), bench, ["instance_id", "patch", "passed", "failed_tests"])
     write_csv(cfg.out("roles.csv"), roles, ["instance_id", "pair", "role", "outcome_class"])
     write_csv(cfg.out("targets.csv"), targets, ["instance_id", "pair", "rank", "file", "function", "patch",
-                                                "trace_length", "reached_by_developer_tests"])  # fmt: skip
+                                                "trace_length", "reached_by_developer_tests", "reaches"])  # fmt: skip
     write_csv(cfg.out("developer_differences.csv"), diffs, ["instance_id", "pair", "test", "outcome_base",
                                                              "outcome_patch_1", "outcome_patch_2"])  # fmt: skip
     write_csv(cfg.out("benchmark_tests.csv"), bench_tests, ["instance_id", "test", "list", "exists_at_base"])

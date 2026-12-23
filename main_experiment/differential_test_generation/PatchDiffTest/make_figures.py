@@ -216,7 +216,7 @@ STAGES = {
          "3b  Developer suite: the repository's tests under base, Patch 1 and Patch 2, with call tracing and "
          "without test_patch",
          "Targets: the public entry points through which developer tests reach a function changed by either "
-         "patch; at most 10, shortest traces first",
+         "patch; at most 10, in rounds over the changed functions (at most 3 per function)",
          "Record developer tests whose outcome differs between Patch 1 and Patch 2, and benchmark tests that exist at "
          "the base commit"],
         [("benchmark.csv", ["instance_id, patch, passed, failed_tests"]),

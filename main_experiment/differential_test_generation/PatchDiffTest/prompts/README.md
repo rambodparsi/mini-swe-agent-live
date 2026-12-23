@@ -36,9 +36,11 @@ PatchDiff's chain-of-thought instruction, kept as it is. The neutral wording is 
 1. **`/work/analysis.md` before any test**: where the two patches differ, and which inputs should reveal each
    difference. Directing an LLM to the nuances between two versions of a program is what makes it find
    failure-inducing tests (Li et al., ASE 2023); the file also records the agent's reasoning for the analysis.
-2. **At least one test per target, revised with `difftest`.** Covering every target serves RG4 (coverage of the
-   changed code); iterating with execution feedback follows Mokav (Etemadi et al., JSS 2025), which identifies such
-   feedback as the main reason for effective LLM-based differential testing.
+2. **1 to 3 tests per target, revised with `difftest`.** Covering every target serves RG4 (coverage of the changed
+   code). More than one test per target makes the agent look beyond the first difference it finds; each test must
+   check a different behaviour or class of input, so that the extra tests do not repeat one difference. Iterating with
+   execution feedback follows Mokav (Etemadi et al., JSS 2025), which identifies such feedback as the main reason for
+   effective LLM-based differential testing.
 3. **`/work/target_report.json`**: for each target, the tests that cover it or the reason why no difference was found.
    This makes a report of no difference accountable target by target, and gives a per-target record to compare with
    `coverage.csv`.
@@ -46,9 +48,12 @@ PatchDiff's chain-of-thought instruction, kept as it is. The neutral wording is 
 
 ## 4. `<functions_to_test>`: the targets
 
-The ranked targets of stage 3: the entry points through which developer tests reach the code a patch changes,
-followed by changed functions that no developer test reaches. These are marked *"changed by a patch; no developer test
-reaches it"*, so that the agent knows it has no example for them and must find out itself how to call them.
+The targets of stage 3, chosen in rounds over the changed functions: the best entry point to every changed function
+that developer tests reach, then changed functions that no developer test reaches, then further entry points (at most
+three per changed function). An entry point shows the changed function it reaches, *"(reaches csvkit/cli.py -
+parse_column_identifiers)"*, so that the agent sees which targets lead to the same code. Changed functions that no
+developer test reaches are marked *"changed by a patch; no developer test reaches it"*, so that the agent knows it has
+no example for them and must find out itself how to call them.
 
 ## 5. `<patch_1>`, `<patch_2>`: the two patches
 

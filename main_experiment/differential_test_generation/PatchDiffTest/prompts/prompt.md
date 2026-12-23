@@ -11,7 +11,7 @@ are filled in for each pair; everything else is sent word for word. The prompt c
 
 | Placeholder | Filled with | From |
 |---|---|---|
-| `[file] - [function]` in `<functions_to_test>` | the targets of the pair, ranked: entry points that developer tests reach first, then changed functions that no developer test reaches (marked as such); at most 10 | stage 3 (`targets.csv`, `devsuite/<instance_id>/<pair>/context.json`) |
+| `[file] - [function]` in `<functions_to_test>` | the targets of the pair, chosen in rounds over the changed functions: the best entry point to each changed function, then changed functions that no developer test reaches (marked as such), then further entry points; at most 3 entry points per changed function and 10 in all. `(reaches ...)` names the changed function an entry point leads to | stage 3 (`targets.csv`, `devsuite/<instance_id>/<pair>/context.json`) |
 | `[the code files of Patch 1/2]` | the two patches in the pair's Patch 1 / Patch 2 order, without test and documentation files | stage 1 (`patches/`, `pairs.csv`) |
 | sections of `<developer_tests>` | for each target that developer tests reach: one developer test and its shortest call trace to a modified function; one trace when it is the same under both patches apart from line numbers, otherwise one per patch. The whole part is left out when no developer test reaches any target | stage 3 (`context.json`) |
 | `[project module]` | the project's first top-level module name followed by `.module` (in the V2 example) | the repository at `base_commit` |
@@ -31,7 +31,7 @@ Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is k
 
 <task>
 1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
-2. Write your tests in /work/test_diff.py, with at least one test for each function to be tested. Run them with `difftest` and revise them until they behave as you intend.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
 3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
    {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
 4. Finish (see "Finishing" below).
@@ -39,7 +39,7 @@ Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is k
 
 <functions_to_test>
 1. [file] - [function]
-2. [file] - [function]
+2. [file] - [function] (reaches [file of the changed function] - [changed function])
 3. [file] - [function] (changed by a patch; no developer test reaches it)
 ...
 </functions_to_test>

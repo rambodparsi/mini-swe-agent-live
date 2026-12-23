@@ -173,7 +173,7 @@ choice, whether PatchDiffTest **adopts**, **extends** or **changes** it, and the
 | Identical pairs | skipped (syntactically identical apart from comments) | kept as negative controls (Type-1 clones) | extends | RG2; clone definition of Roy et al. (2009) |
 | Pass/fail of patches | given (only passing patches) | computed in the module (stage 3a) | extends | defines pair roles and positive controls (RG1, RG2) |
 | Source of targets and examples | developer tests with the test patch applied | developer tests without the test patch | changes | the generator sees what the agents saw when they wrote their patches (Section 5.3) |
-| Targets | non-test functions called directly by a developer test that are, or reach, a function modified by either patch; at most 10, one prompt each | the same entry points, plus changed functions that no developer test reaches; at most 10, all in one agent run | extends | RG4 |
+| Targets | non-test functions called directly by a developer test that are, or reach, a function modified by either patch; ranked by trace length; at most 10, one prompt each | the same entry points, plus changed functions that no developer test reaches; chosen in rounds over the changed functions, at most 3 entry points per changed function and 10 in all; all in one agent run | extends | RG4 |
 | Issue text | not given | not given | adopts | the goal is any behavioural difference, not reproduction of the issue (Section 5.4) |
 | Patch roles | the developer's patch is always shown as Patch 1; the repair step aligns tests with it | Patch 1 and Patch 2 in random order; gold and pass/fail not disclosed | changes | prevents the generator from treating one patch as the reference |
 | Generator | single requests, 10 responses, 2 repair cycles | an agent that runs its tests under both patches until it submits | changes | execution feedback drives effective difference-exposing test generation (Etemadi et al., 2025) |
@@ -316,9 +316,15 @@ changes, and the runs of the two patches of a pair together give the pair's trac
 function of either patch, the entry points through which developer tests reach it, together with example tests and the
 shortest traces. An entry point is a function: module-level code that runs when a test module is imported is not one.
 A trace starts at the test function that made the call; PatchDiff starts it at the first frame of the last test file,
-which can be a test helper rather than a test. At most 10 targets are kept per pair: entry points first, ordered by the number of non-test functions
-in their shortest trace as in PatchDiff, then changed functions that no developer test reaches, in the order in which
-they appear in Patch 1 and then in Patch 2.
+which can be a test helper rather than a test. At most 10 targets are kept per pair, chosen in rounds so that varied
+code gets a slot. Entry points are grouped by the changed function their shortest trace reaches. The first round takes
+the best entry point of every reached changed function, the one with the fewest non-test functions in its shortest
+trace as in PatchDiff; then come the changed functions that no developer test reaches, in the order in which they
+appear in Patch 1 and then in Patch 2; later rounds take the second-best entry point of every changed function, the
+third, and so on, with at most three entry points per changed function. Between equally short traces, a function
+name not yet chosen for that changed function comes first. PatchDiff ranks by trace length alone, so that many entry
+points leading to the same code, such as the `launch_new_instance` of each command of a command-line tool, can take
+all slots and yield many tests of one difference; the rounds give the slots to more of the changed code (RG4).
 Developer tests whose outcome already differs between Patch 1 and Patch 2 are recorded in
 `developer_differences.csv`; executing all developer tests exposes incorrect patches that the benchmark tests accept
 (Wang et al., 2026). These tests remain in the repository, where the generator can find and run them like any other
@@ -412,7 +418,7 @@ Finally, each pair receives one result according to Figure 9.
 | `changed_functions.csv` | instance_id, patch, file, function, change | 2 | 3 |
 | `benchmark.csv` | instance_id, patch, passed, failed_tests | 3 | – |
 | `roles.csv` | instance_id, pair, role, outcome_class | 3 | 5 |
-| `targets.csv` | instance_id, pair, rank, file, function, patch, trace_length | 3 | 4, 5 |
+| `targets.csv` | instance_id, pair, rank, file, function, patch, trace_length, reached_by_developer_tests, reaches | 3 | 4, 5 |
 | `devsuite/<instance_id>/` | example tests and their shortest traces per target | 3 | 4 |
 | `developer_differences.csv` | instance_id, pair, test, outcome_base, outcome_patch_1, outcome_patch_2 | 3 | – |
 | `benchmark_tests.csv` | instance_id, test, list (FAIL_TO_PASS or PASS_TO_PASS), exists_at_base | 3 | – |
@@ -436,7 +442,11 @@ The template adds the following instructions.
   differ in behaviour and which inputs should reveal each difference. Directing an LLM to the nuances between two
   versions of a program substantially increases its success in finding failure-inducing tests (Li et al., 2023); the
   file also documents the agent's reasoning for the later analysis.
-- **All targets.** The agent writes at least one test for each target.
+- **All targets, 1 to 3 tests each.** The agent writes one to three tests per target, each checking a different
+  behaviour or class of input, and does not repeat a difference another test already shows. More than one test per
+  target makes the agent look beyond the first difference it finds; the condition keeps the extra tests from repeating
+  it. The prompt names, for each target, the changed function it reaches, so that targets leading to the same code are
+  visible.
 - **Assertions from observed behaviour.** Neither patch is to be treated as correct. An assertion states the value or
   exception that the agent observed under one of the patches with `difftest`, never a value it expects without
   executing the code. This mirrors PatchDiff's repair step, which aligns assertions with the output of one patch,
@@ -462,8 +472,9 @@ The prompt version is recorded with every run.
 |---|---|
 | Tasks and pairs | 30 SWE-bench-Live lite tasks, 90 pairs |
 | Agent and model | mini-SWE-agent, `openai/gpt-6.1-sol` |
-| Agent limits per pair | 150 steps, $1.00, 1 hour |
-| Targets per pair | at most 10 |
+| Agent limits per pair | 150 steps, $0.50, 1 hour |
+| Targets per pair | at most 10, at most 3 entry points per changed function |
+| Tests per target | 1 to 3 |
 | Generation runs per pair | 1 |
 | Validation runs | 10 per version (base, Patch 1, Patch 2) |
 | Docker resources | 4 CPUs and 16 GB per container |

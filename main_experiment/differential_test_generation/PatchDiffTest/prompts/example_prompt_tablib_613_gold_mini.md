@@ -19,16 +19,16 @@ Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is k
 
 <task>
 1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
-2. Write your tests in /work/test_diff.py, with at least one test for each function to be tested. Run them with `difftest` and revise them until they behave as you intend.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
 3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
    {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
 4. Finish (see "Finishing" below).
 </task>
 
 <functions_to_test>
-1. src/tablib/core.py - Databook::load
-2. src/tablib/core.py - Dataset::load
-3. src/tablib/formats/__init__.py - ImportExportSetDescriptor::__set__
+1. src/tablib/core.py - Databook::load (reaches src/tablib/formats/_ods.py - ODSFormat::read_cell)
+2. src/tablib/formats/__init__.py - ImportExportSetDescriptor::__set__ (reaches src/tablib/formats/_ods.py - ODSFormat::read_cell)
+3. src/tablib/core.py - Dataset::load (reaches src/tablib/formats/_ods.py - ODSFormat::read_cell)
 </functions_to_test>
 
 <patch_1>
@@ -121,31 +121,7 @@ File src/tablib/formats/_ods.py, line 121, in ODSFormat::import_sheet
 File src/tablib/formats/_ods.py, line 131, in ODSFormat::read_cell
 ```
 
-## 2. src/tablib/core.py - Dataset::load
-
-Example test (tests/test_tablib.py - ODSTests::test_ods_import_set_ragged):
-```python
-    def test_ods_import_set_ragged(self):
-        ods_source = Path(__file__).parent / 'files' / 'ragged.ods'
-        with ods_source.open('rb') as fh:
-            dataset = tablib.Dataset().load(fh, 'ods')
-        self.assertEqual(dataset.pop(), (1, '', True, ''))
-```
-
-Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
-```
-File tests/test_tablib.py, line 1251, in ODSTests::test_ods_import_set_ragged
-    dataset = tablib.Dataset().load(fh, 'ods')
-File src/tablib/core.py, line 418, in Dataset::load
-    fmt.import_set(self, stream, **kwargs)
-File src/tablib/formats/_ods.py, line 182, in ODSFormat::import_set
-    cls.import_sheet(dset, sheet, headers, skip_lines)
-File src/tablib/formats/_ods.py, line 121, in ODSFormat::import_sheet
-    row_vals = [cls.read_cell(cell) for cell in row.childNodes if is_real_cell(cell)]
-File src/tablib/formats/_ods.py, line 131, in ODSFormat::read_cell
-```
-
-## 3. src/tablib/formats/__init__.py - ImportExportSetDescriptor::__set__
+## 2. src/tablib/formats/__init__.py - ImportExportSetDescriptor::__set__
 
 Example test (tests/test_tablib.py - ODSTests::test_ods_export_import_set):
 ```python
@@ -176,6 +152,30 @@ File tests/test_tablib.py, line 1190, in ODSTests::test_ods_export_import_set
     data.ods = _ods
 File src/tablib/formats/__init__.py, line 63, in ImportExportSetDescriptor::__set__
     return self._format.import_set(obj, normalize_input(val))
+File src/tablib/formats/_ods.py, line 182, in ODSFormat::import_set
+    cls.import_sheet(dset, sheet, headers, skip_lines)
+File src/tablib/formats/_ods.py, line 121, in ODSFormat::import_sheet
+    row_vals = [cls.read_cell(cell) for cell in row.childNodes if is_real_cell(cell)]
+File src/tablib/formats/_ods.py, line 131, in ODSFormat::read_cell
+```
+
+## 3. src/tablib/core.py - Dataset::load
+
+Example test (tests/test_tablib.py - ODSTests::test_ods_import_set_ragged):
+```python
+    def test_ods_import_set_ragged(self):
+        ods_source = Path(__file__).parent / 'files' / 'ragged.ods'
+        with ods_source.open('rb') as fh:
+            dataset = tablib.Dataset().load(fh, 'ods')
+        self.assertEqual(dataset.pop(), (1, '', True, ''))
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File tests/test_tablib.py, line 1251, in ODSTests::test_ods_import_set_ragged
+    dataset = tablib.Dataset().load(fh, 'ods')
+File src/tablib/core.py, line 418, in Dataset::load
+    fmt.import_set(self, stream, **kwargs)
 File src/tablib/formats/_ods.py, line 182, in ODSFormat::import_set
     cls.import_sheet(dset, sheet, headers, skip_lines)
 File src/tablib/formats/_ods.py, line 121, in ODSFormat::import_sheet

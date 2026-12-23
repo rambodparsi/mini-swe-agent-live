@@ -13,7 +13,7 @@ from patchdifftest.container.dt_validity import check  # noqa: E402
 from patchdifftest.marks import marks  # noqa: E402
 from patchdifftest.normalize import normalize  # noqa: E402
 from patchdifftest.static import changed_functions, identical  # noqa: E402
-from patchdifftest.traces import clean, entry_points, instrument  # noqa: E402
+from patchdifftest.traces import clean, entry_points, instrument, rank_targets  # noqa: E402
 
 BASE = "def f(x):\n    return x\n\n\nclass A:\n    def g(self):\n        return 1\n"
 PATCH = """diff --git a/m.py b/m.py
@@ -140,3 +140,16 @@ def test_difftest_runs_three_versions(tmp_path):
     assert outcomes == {"base": ["passed"] * 2, "1": ["passed"] * 2, "2": ["failed"] * 2}, out.stdout + out.stderr
     assert "1 of 2 tests have a different outcome" in out.stdout and (repo / "m.py").read_text() == BASE
     assert not (repo / "tests" / "test_difftest.py").exists()
+
+
+def test_rank_targets_spreads_slots_over_changed_functions():
+    """csvkit-1274: eight launch_new_instance entry points reach the same changed run; at most 3 per changed function."""
+    run, init = ("cli.py", "CSVKitUtility::run"), ("cli.py", "CSVKitUtility::__init__")
+    entries = [dict(file="cli.py", function="CSVKitUtility::run", length=1, reaches=run),
+               dict(file="cli.py", function="CSVKitUtility::__init__", length=2, reaches=init)]
+    entries += [dict(file=f"utilities/{u}.py", function="launch_new_instance", length=2, reaches=run)
+                for u in ("csvclean", "csvcut", "csvformat", "csvgrep", "csvjoin", "csvjson", "csvlook", "csvsort")]
+    unreached = [dict(file="cli.py", function="helper", length=None, reaches=("cli.py", "helper"))]
+    ranked = [(t["file"], t["function"]) for t in rank_targets(entries, unreached, 10, 3)]
+    assert ranked == [run, init, ("cli.py", "helper"), ("utilities/csvclean.py", "launch_new_instance"),
+                      ("utilities/csvcut.py", "launch_new_instance")]  # fmt: skip

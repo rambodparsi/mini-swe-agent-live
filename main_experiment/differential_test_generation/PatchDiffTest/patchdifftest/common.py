@@ -31,6 +31,7 @@ class Config:
     agents: dict
     seed: int
     max_targets: int
+    max_entry_points_per_function: int
     reruns: int
     reuse_threshold: float
     docker: dict

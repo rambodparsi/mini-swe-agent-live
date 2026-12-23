@@ -8,7 +8,7 @@ non-test function after the test.
 
 import bisect
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import PurePosixPath
 
 from patchdifftest.common import file_kind
@@ -86,6 +86,29 @@ def entry_points(stacks: list[list], read) -> dict[tuple, dict]:
         if api not in found or length < found[api]["length"]:
             found[api] = dict(length=length, trace=trace, test=names[0], reaches=names[-1])
     return found
+
+
+def rank_targets(entries: list[dict], unreached: list[dict], max_targets: int, per_function: int) -> list[dict]:
+    """Targets in rounds, so that varied code gets a slot: the best entry point of every changed function that developer
+    tests reach (groups ordered by their shortest trace), then the changed functions that no developer test reaches
+    (in diff order), then the second-best entry point of every changed function, the third, and so on; at most
+    per_function entry points per changed function and max_targets in all. Within a changed function, a shorter trace
+    comes first and, between equally short ones, a function name not yet chosen. entries: dicts with file, function,
+    length and reaches (file, function of the changed function)."""
+    groups = defaultdict(list)
+    for e in sorted(entries, key=lambda e: (e["length"], e["file"], e["function"])):
+        groups[e["reaches"]].append(e)
+    chosen = []
+    for group in groups.values():
+        names, ordered, rest = Counter(), [], list(group)
+        while rest and len(ordered) < per_function:
+            best = min(rest, key=lambda e: (e["length"], names[e["function"].split("::")[-1]], e["file"], e["function"]))
+            names[best["function"].split("::")[-1]] += 1
+            ordered.append(best)
+            rest.remove(best)
+        chosen.append(ordered)
+    rounds = [[g[i] for g in chosen if len(g) > i] for i in range(per_function)]
+    return (rounds[0] + unreached + [e for r in rounds[1:] for e in r])[:max_targets]
 
 
 def test_source(source: str | None, function: str) -> str:
