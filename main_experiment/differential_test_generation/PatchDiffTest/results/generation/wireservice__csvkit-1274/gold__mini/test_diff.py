@@ -1,91 +1,49 @@
-"""Public-interface tests distinguishing the scopes of BOM support."""
-import importlib
 import io
 import sys
 
 import pytest
 
-from csvkit.utilities.csvcut import CSVCut
 from csvkit.utilities.in2csv import In2CSV
+from csvkit.utilities.csvclean import launch_new_instance as csvclean_launch
+from csvkit.utilities.csvcut import launch_new_instance as csvcut_launch
 
 
-@pytest.fixture
-def csv_path(tmp_path):
-    path = tmp_path / 'input.csv'
-    path.write_text('name,value\nAlice,2\nBob,1\n', encoding='utf-8')
-    return str(path)
-
-
-def launch_output(monkeypatch, utility, args):
-    module = importlib.import_module('csvkit.utilities.' + utility)
-    raw = io.BytesIO()
-    with io.TextIOWrapper(raw, encoding='utf-8', newline='') as stdout:
-        monkeypatch.setattr(sys, 'argv', [utility] + args)
-        monkeypatch.setattr(sys, 'stdout', stdout)
-        module.launch_new_instance()
-        stdout.flush()
-        return raw.getvalue()
-
-
-def test_CSVKitUtility__init__accepts_common_add_bom(csv_path):
-    """Only Patch 2 accepts the BOM option in the shared constructor for CSVCut."""
-    utility = CSVCut(['--add-bom', csv_path], output_file=io.StringIO())
-    assert utility.args.add_bom is True
-
-
-def test_CSVKitUtility_run_supports_text_only_bom_output(csv_path):
-    """Only Patch 1 can emit In2CSV's BOM through a text-only output stream."""
+def test_run_in2csv_bom_with_text_output(tmp_path):
+    """Patch 1 supports BOM output to StringIO; Patch 2 requires a buffer."""
+    source = tmp_path / 'input.csv'
+    source.write_text('name,value\nAlice,7\n', encoding='utf-8')
     output = io.StringIO()
-    utility = In2CSV(['--add-bom', '-f', 'csv', csv_path], output_file=output)
+    utility = In2CSV(['--add-bom', '--no-inference', str(source)], output)
     utility.run()
-    assert output.getvalue().startswith('\ufeffname,value')
+    assert output.getvalue() == '\ufeffname,value\nAlice,7\n'
 
 
-def test_csvclean_launch_new_instance_add_bom(monkeypatch, csv_path):
-    """Only Patch 2 accepts the common BOM flag and prefixes cleaned output."""
-    result = launch_output(monkeypatch, 'csvclean', ['--add-bom', '--enable-all-checks', csv_path])
-    assert result.startswith(b'\xef\xbb\xbf')
+def test_init_in2csv_help_bom_description(capsys):
+    """The In2CSV constructor advertises different BOM descriptions in help."""
+    with pytest.raises(SystemExit) as exc:
+        In2CSV(['--help'], io.StringIO())
+    assert exc.value.code == 0
+    help_text = ' '.join(capsys.readouterr().out.split())
+    assert 'Add a UTF-8 byte order mark (BOM) to the output' in help_text
 
 
-def test_csvcut_launch_new_instance_add_bom(monkeypatch, csv_path):
-    """Only Patch 2 accepts the common BOM flag and prefixes cut output."""
-    result = launch_output(monkeypatch, 'csvcut', ['--add-bom', csv_path])
-    assert result.startswith(b'\xef\xbb\xbf')
+def test_csvclean_launch_new_instance_bom(tmp_path, monkeypatch, capsysbinary):
+    """Only Patch 2 accepts --add-bom at the csvclean command entry point."""
+    source = tmp_path / 'input.csv'
+    source.write_text('name,value\nAlice,7\n', encoding='utf-8')
+    monkeypatch.setattr(sys, 'argv', [
+        'csvclean', '--add-bom', '--length-mismatch', str(source),
+    ])
+    csvclean_launch()
+    assert capsysbinary.readouterr().out == b'\xef\xbb\xbfname,value\nAlice,7\n'
 
 
-def test_csvformat_launch_new_instance_add_bom(monkeypatch, csv_path):
-    """Only Patch 2 accepts the common BOM flag and prefixes formatted output."""
-    result = launch_output(monkeypatch, 'csvformat', ['--add-bom', csv_path])
-    assert result.startswith(b'\xef\xbb\xbf')
-
-
-def test_csvgrep_launch_new_instance_add_bom(monkeypatch, csv_path):
-    """Only Patch 2 accepts the common BOM flag and prefixes filtered output."""
-    result = launch_output(monkeypatch, 'csvgrep', ['--add-bom', '-c', 'name', '-m', 'Alice', csv_path])
-    assert result.startswith(b'\xef\xbb\xbf')
-
-
-def test_csvjoin_launch_new_instance_add_bom(monkeypatch, csv_path, tmp_path):
-    """Only Patch 2 accepts the common BOM flag and prefixes joined output."""
-    other = tmp_path / 'other.csv'
-    other.write_text('name,extra\nAlice,x\nBob,y\n', encoding='utf-8')
-    result = launch_output(monkeypatch, 'csvjoin', ['--add-bom', '-c', 'name', csv_path, str(other)])
-    assert result.startswith(b'\xef\xbb\xbf')
-
-
-def test_csvjson_launch_new_instance_add_bom(monkeypatch, csv_path):
-    """Only Patch 2 accepts the common BOM flag and prefixes JSON output."""
-    result = launch_output(monkeypatch, 'csvjson', ['--add-bom', csv_path])
-    assert result.startswith(b'\xef\xbb\xbf')
-
-
-def test_csvlook_launch_new_instance_add_bom(monkeypatch, csv_path):
-    """Only Patch 2 accepts the common BOM flag and prefixes table output."""
-    result = launch_output(monkeypatch, 'csvlook', ['--add-bom', csv_path])
-    assert result.startswith(b'\xef\xbb\xbf')
-
-
-def test_csvsort_launch_new_instance_add_bom(monkeypatch, csv_path):
-    """Only Patch 2 accepts the common BOM flag and prefixes sorted output."""
-    result = launch_output(monkeypatch, 'csvsort', ['--add-bom', csv_path])
-    assert result.startswith(b'\xef\xbb\xbf')
+def test_csvcut_launch_new_instance_bom_selection(tmp_path, monkeypatch, capsysbinary):
+    """Only Patch 2 accepts --add-bom when csvcut selects a named column."""
+    source = tmp_path / 'input.csv'
+    source.write_text('name,value\nAlice,7\n', encoding='utf-8')
+    monkeypatch.setattr(sys, 'argv', [
+        'csvcut', '--add-bom', '-c', 'name', str(source),
+    ])
+    csvcut_launch()
+    assert capsysbinary.readouterr().out == b'\xef\xbb\xbfname\nAlice\n'

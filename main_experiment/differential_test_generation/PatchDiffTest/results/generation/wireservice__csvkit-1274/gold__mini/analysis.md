@@ -1,22 +1,59 @@
-# Behavioral analysis
+# Patch comparison and test plan
 
-Patch 1 adds `--add-bom` only to In2CSV. It writes U+FEFF through the text output stream during conversion, and selects utf-8-sig for saved sheets. Patch 2 adds the option to the shared parser (except for explicit opt-outs), and CSVKitUtility.run writes BOM_UTF8 through output_file.buffer before calling main.
+Patch 1 registers `--add-bom` only in In2CSV.add_arguments, writes U+FEFF
+through output_file.write in In2CSV.main, and uses utf-8-sig for additional
+sheet files. Patch 2 registers the option in the common parser (except for
+explicitly excluded utilities), and CSVKitUtility.run writes BOM_UTF8 to
+output_file.buffer before calling main. The latter requires a binary buffer,
+whereas the former works with the StringIO output streams used by the existing
+tests. Neither patch is assumed correct.
 
 ## Targets and revealing inputs
 
-- CSVKitUtility.__init__: constructing CSVCut with `--add-bom` and a valid CSV path should succeed under Patch 2, but argparse should reject the option under Patch 1. This exercises the shared constructor through a public concrete utility.
-- CSVKitUtility.run: In2CSV with `--add-bom -f csv` and a valid CSV path accepts the option under both patches. With an io.StringIO output stream, Patch 1 can write the Unicode BOM, whereas Patch 2 tries to access a nonexistent buffer and raises AttributeError. This isolates runner behavior from option acceptance.
-- csvclean.launch_new_instance: use `--add-bom --enable-all-checks` and a valid CSV path. The entry point constructs its utility and calls run. Patch 1 rejects the option; Patch 2 accepts it and writes a BOM to stdout before cleaned CSV output.
-- csvcut.launch_new_instance: use `--add-bom` with a valid CSV path. Patch 2 accepts it and prefixes output with a BOM; Patch 1 rejects it.
-- csvformat.launch_new_instance: same valid CSV input and option; common parser and runner produce the same distinction.
-- csvgrep.launch_new_instance: supply `-c name -m Alice --add-bom` with a CSV containing Alice. This satisfies filtering requirements; Patch 2 writes BOM-prefixed matching CSV, while Patch 1 rejects the option.
-- csvjoin.launch_new_instance: supply two CSV paths and `-c name --add-bom`. This satisfies join requirements; Patch 2 writes BOM-prefixed joined CSV, while Patch 1 rejects the option.
-- csvjson.launch_new_instance: use `--add-bom` and a valid CSV path. Patch 2 prefixes even JSON output; Patch 1 rejects the option.
-- csvlook.launch_new_instance: use `--add-bom` and a valid CSV path. Patch 2 prefixes the rendered table; Patch 1 rejects the option.
-- csvsort.launch_new_instance: use `--add-bom` and a valid CSV path. Patch 2 prefixes sorted CSV; Patch 1 rejects the option.
+1. CSVKitUtility.run: construct In2CSV with a small CSV input, --add-bom,
+   --no-inference, and an io.StringIO output_file. Both constructors accept
+   this input. Patch 1 can write the BOM and CSV as text; Patch 2 attempts to
+   access the absent buffer attribute before conversion. This directly tests
+   the inherited run method through In2CSV.
+2. CSVKitUtility.__init__ reaching In2CSV.add_arguments: ordinary argument
+   parsing has the same meaning in both patches (the same boolean flag and
+   default). The public --help output does differ: Patch 1 calls it a
+   "UTF-8 byte order mark (BOM)", while Patch 2 uses "UTF-8 byte-order mark
+   (BOM)". Construct In2CSV with --help and capture its argparse output and
+   successful help exit. This checks the user-visible description, not private
+   parser internals. It is a narrower documentation difference, not a claim
+   that the accepted In2CSV argument sets differ.
+3. csvclean.launch_new_instance: sys.argv containing --add-bom,
+   --length-mismatch, and a valid CSV path. Patch 1 rejects the new option;
+   Patch 2 accepts it and writes BOM-prefixed cleaned CSV to stdout via run.
+   Use a binary-capable captured stdout so the new byte write is supported.
+4. csvcut.launch_new_instance: sys.argv containing --add-bom, -c name, and a
+   two-column CSV path. Patch 1 rejects the option; Patch 2 writes the selected
+   column with a BOM. This exercises a different public command and selection
+   operation, rather than invoking csvclean again.
 
-Entry-point tests will replace only sys.argv and sys.stdout, not project code. Stdout will be a UTF-8 TextIOWrapper over BytesIO, so the binary write in Patch 2 is supported and the resulting bytes are observable. Each test will check one public outcome. Runtime probes and difftest will establish the asserted outcomes before final submission.
+Additional differences outside these targets include BOMs in saved workbook
+sheets (Patch 1 only) and BOM emission on In2CSV early-return paths (Patch 2
+writes before main). They are not needed for the small targeted suite.
 
-## Observed validation
+Tests use only public constructors, run, command entry points, normal file
+inputs, and stdout/help output. Only sys.argv is replaced; project code is
+not replaced or inspected. Exact assertions will be retained only after
+observing them under difftest.
 
-`difftest /work/test_diff.py` confirmed all ten tests distinguish the patches. Constructor and all eight entry-point tests pass on Patch 2 and raise argparse SystemExit(2) on Patch 1. The text-only In2CSV runner test passes on Patch 1 (including the asserted BOM and CSV header) and raises AttributeError on Patch 2 because StringIO has no buffer. The entry-point tests observed UTF-8 BOM bytes in all eight successful Patch 2 outputs. No validity warnings were reported.
+## Observed difftest results
+
+All four tests distinguish the patches, with no validity warnings:
+
+- test_run_in2csv_bom_with_text_output: Patch 1 passes with exactly
+  `\ufeffname,value\nAlice,7\n`; Patch 2 raises AttributeError because StringIO
+  has no buffer attribute.
+- test_init_in2csv_help_bom_description: Patch 1 passes the normalized help
+  substring assertion and exits with status 0; Patch 2 fails that assertion.
+- test_csvclean_launch_new_instance_bom: Patch 2 passes with exactly the UTF-8
+  BOM followed by `name,value\nAlice,7\n`; Patch 1 exits with argparse status 2.
+- test_csvcut_launch_new_instance_bom_selection: Patch 2 passes with exactly
+  the UTF-8 BOM followed by `name\nAlice\n`; Patch 1 exits with argparse status 2.
+
+The unpatched base rejects --add-bom and lacks the asserted help description.
+All exact expected values in the suite were observed in this run.

@@ -1,80 +1,48 @@
-import importlib
 import io
 import sys
 
-import pytest
-
-from csvkit.utilities.csvcut import CSVCut
+from csvkit.utilities.csvclean import launch_new_instance as launch_clean
+from csvkit.utilities.csvcut import CSVCut, launch_new_instance as launch_cut
 from csvkit.utilities.in2csv import In2CSV
 
 
-@pytest.fixture
-def csv_path(tmp_path):
-    path = tmp_path / 'input.csv'
-    path.write_text('name,value\nAlice,1\n', encoding='utf-8')
-    return str(path)
-
-
-def test_CSVKitUtility__init__accepts_add_bom(csv_path):
-    """The inherited __init__ accepts --add-bom outside in2csv only in Patch 1."""
-    utility = CSVCut(['--add-bom', csv_path], io.StringIO())
-    assert utility.args.add_bom is True
-
-
-def test_run_add_bom_to_text_stream(csv_path):
-    """In2CSV run supports text-only BOM output in Patch 2, unlike Patch 1."""
+def test_run_in2csv_bom_to_text_stream(tmp_path):
+    """Only Patch 2 can write the BOM to a text-only output stream."""
+    source = tmp_path / 'input.csv'
+    source.write_text('name,value\nalice,7\n', encoding='utf-8')
     output = io.StringIO()
-    utility = In2CSV(['--add-bom', '-f', 'csv', '-I', csv_path], output)
+    utility = In2CSV(['--add-bom', '--no-inference', '-f', 'csv', str(source)], output)
     utility.run()
-    assert output.getvalue().startswith('\ufeffname,value\n')
+    assert output.getvalue() == '\ufeffname,value\nalice,7\n'
 
 
-def launch_with_bom(module_name, arguments, monkeypatch):
-    module = importlib.import_module('csvkit.utilities.' + module_name)
-    raw = io.BytesIO()
-    stdout = io.TextIOWrapper(raw, encoding='utf-8', newline='')
-    monkeypatch.setattr(sys, 'stdout', stdout)
-    monkeypatch.setattr(sys, 'argv', [module_name, '--add-bom'] + arguments)
-    module.launch_new_instance()
-    stdout.flush()
-    assert raw.getvalue().startswith(b'\xef\xbb\xbf')
+def test_init_common_parser_advertises_bom():
+    """Only Patch 1 advertises the common BOM option on CSVCut construction."""
+    utility = CSVCut([], io.StringIO())
+    assert '--add-bom' in utility.argparser.format_help()
 
 
-def test_csvclean_launch_new_instance(csv_path, monkeypatch):
-    """csvclean accepts --add-bom and emits BOM in Patch 1 only."""
-    launch_with_bom('csvclean', ['--length-mismatch', csv_path], monkeypatch)
+def test_csvclean_launch_new_instance_bom_normalized_header(tmp_path, monkeypatch):
+    """Only Patch 1 accepts BOM output while csvclean normalizes headers."""
+    source = tmp_path / 'input.csv'
+    source.write_text(' name ,value\nalice,7\n', encoding='utf-8')
+    binary = io.BytesIO()
+    output = io.TextIOWrapper(binary, encoding='utf-8', newline='')
+    monkeypatch.setattr(sys, 'stdout', output)
+    monkeypatch.setattr(sys, 'argv', ['csvclean', '--add-bom', '--header-normalize-space', str(source)])
+    launch_clean()
+    output.flush()
+    assert binary.getvalue().startswith(b'\xef\xbb\xbf')
 
 
-def test_csvcut_launch_new_instance(csv_path, monkeypatch):
-    """csvcut accepts --add-bom and emits BOM in Patch 1 only."""
-    launch_with_bom('csvcut', [csv_path], monkeypatch)
-
-
-def test_csvformat_launch_new_instance(csv_path, monkeypatch):
-    """csvformat accepts --add-bom and emits BOM in Patch 1 only."""
-    launch_with_bom('csvformat', [csv_path], monkeypatch)
-
-
-def test_csvgrep_launch_new_instance(csv_path, monkeypatch):
-    """csvgrep accepts --add-bom and emits BOM in Patch 1 only."""
-    launch_with_bom('csvgrep', ['-c', 'name', '-m', 'Alice', csv_path], monkeypatch)
-
-
-def test_csvjoin_launch_new_instance(csv_path, monkeypatch):
-    """csvjoin accepts --add-bom and emits BOM in Patch 1 only."""
-    launch_with_bom('csvjoin', ['-c', 'name', csv_path, csv_path], monkeypatch)
-
-
-def test_csvjson_launch_new_instance(csv_path, monkeypatch):
-    """csvjson accepts --add-bom and emits BOM in Patch 1 only."""
-    launch_with_bom('csvjson', [csv_path], monkeypatch)
-
-
-def test_csvlook_launch_new_instance(csv_path, monkeypatch):
-    """csvlook accepts --add-bom and emits BOM in Patch 1 only."""
-    launch_with_bom('csvlook', [csv_path], monkeypatch)
-
-
-def test_csvsort_launch_new_instance(csv_path, monkeypatch):
-    """csvsort accepts --add-bom and emits BOM in Patch 1 only."""
-    launch_with_bom('csvsort', ['-c', 'name', csv_path], monkeypatch)
+def test_csvcut_launch_new_instance_bom_selected_column(tmp_path, monkeypatch):
+    """Only Patch 1 emits BOM-prefixed selected CSV through the csvcut entry point."""
+    source = tmp_path / 'input.csv'
+    source.write_text('name,value\nalice,7\n', encoding='utf-8')
+    binary = io.BytesIO()
+    output = io.TextIOWrapper(binary, encoding='utf-8', newline='')
+    monkeypatch.setattr(sys, 'stdout', output)
+    monkeypatch.setattr(sys, 'argv', ['csvcut', '--add-bom', '-c', 'name', str(source)])
+    launch_cut()
+    output.flush()
+    assert binary.getvalue() == b'\xef\xbb\xbfname\nalice\n'
