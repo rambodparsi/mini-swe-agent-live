@@ -1,6 +1,7 @@
 """Configuration, dataset, output paths and diff helpers shared by the stages."""
 
 import csv
+import functools
 import json
 import re
 import subprocess
@@ -149,7 +150,9 @@ def _checkout(path: Path, row: dict) -> Path:
     return path
 
 
+@functools.lru_cache(maxsize=4096)
 def base_file(repo: Path, path: str) -> str | None:
+    """A file at base_commit (the clone's HEAD, which never moves); cached."""
     r = subprocess.run(["git", "-C", str(repo), "show", f"HEAD:{path}"], capture_output=True, text=True)
     return r.stdout if r.returncode == 0 else None
 

@@ -2,9 +2,11 @@
 sampling (task_agent_sampling/3_patches/analyse_patches.py), and the functions a patch adds, modifies or deletes."""
 
 import ast
+import functools
 import io
 import re
 import tokenize
+import warnings
 from pathlib import PurePosixPath
 
 from patchdifftest.common import file_kind, split_diff
@@ -138,13 +140,17 @@ def _start(node: ast.AST) -> int:
     return min([d.lineno for d in getattr(node, "decorator_list", [])] + [node.lineno])
 
 
-def outline(source: str | None) -> list[tuple]:
+@functools.lru_cache(maxsize=2048)
+def outline(source: str | None) -> tuple[tuple, ...]:
     """Outermost functions of a file as (name, start, end, def line); methods are named `Outer.Inner::method`, as in
-    PatchDiff; a nested function belongs to the function that contains it. Lines are 1-based."""
+    PatchDiff; a nested function belongs to the function that contains it. Lines are 1-based. Cached: the trace
+    summary asks for the same files once per frame."""
     try:
-        tree = ast.parse(source or "")
+        with warnings.catch_warnings():  # project code may hold invalid escapes such as "\s" in plain strings
+            warnings.simplefilter("ignore")
+            tree = ast.parse(source or "")
     except (SyntaxError, ValueError):
-        return []
+        return ()
     found = []
 
     def visit(node: ast.AST, chain: list[str]):
@@ -158,7 +164,7 @@ def outline(source: str | None) -> list[tuple]:
                 visit(child, chain)
 
     visit(tree, [])
-    return sorted(found, key=lambda f: f[1])
+    return tuple(sorted(found, key=lambda f: f[1]))
 
 
 def changed_lines(file_diff: str) -> set[int]:
