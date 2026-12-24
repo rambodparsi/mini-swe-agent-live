@@ -13,6 +13,7 @@ from patchdifftest.container.dt_validity import check  # noqa: E402
 from patchdifftest.marks import marks  # noqa: E402
 from patchdifftest.normalize import normalize  # noqa: E402
 from patchdifftest.static import changed_functions, identical  # noqa: E402
+from patchdifftest.stage3_baseline import exclude_environment_failures  # noqa: E402
 from patchdifftest.traces import clean, entry_points, instrument, rank_targets  # noqa: E402
 
 BASE = "def f(x):\n    return x\n\n\nclass A:\n    def g(self):\n        return 1\n"
@@ -153,3 +154,13 @@ def test_rank_targets_spreads_slots_over_changed_functions():
     ranked = [(t["file"], t["function"]) for t in rank_targets(entries, unreached, 10, 3)]
     assert ranked == [run, init, ("cli.py", "helper"), ("utilities/csvclean.py", "launch_new_instance"),
                       ("utilities/csvcut.py", "launch_new_instance")]  # fmt: skip
+
+
+def test_tests_failing_under_gold_are_left_out_of_the_pass_check():
+    """conan-17366: test_token_expired fails under gold, ami fails it and an options test, mini only options tests."""
+    token, options = "auth_test.py::test_token_expired", "options_test.py::test_warnings"
+    results = [dict(patch="gold", applied=True, failed_tests=json.dumps([token])),
+               dict(patch="mini", applied=True, failed_tests=json.dumps([options])),
+               dict(patch="ami", applied=True, failed_tests=json.dumps([token]))]  # fmt: skip
+    out = {r["patch"]: (r["passed"], json.loads(r["failed_tests"])) for r in exclude_environment_failures(results)}
+    assert out == {"gold": (True, []), "mini": (False, [options]), "ami": (True, [])}

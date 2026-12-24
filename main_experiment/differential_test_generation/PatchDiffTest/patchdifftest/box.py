@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from patchdifftest.common import MODULE
+from patchdifftest.common import MODULE, runner
 
 HELPERS = MODULE / "patchdifftest" / "container"
 RUNNING: set[str] = set()  # containers of this process, removed on Ctrl-C
@@ -121,11 +121,15 @@ def check(result: dict, what: str) -> dict:
 
 
 def start(box, row: dict, timeout: int) -> list[dict]:
-    """Helper scripts into /difftest and the task's rebuild_cmds (with network); returns the rebuild log."""
+    """Helper scripts into /difftest, the task's rebuild_cmds, and one `--version` call of its pytest command, all with
+    network: runners that manage an environment (uv run, hatch run, pdm run) build it then, and later runs, offline,
+    use it (UV_NO_SYNC=1 keeps `uv run` from re-syncing). Returns the log."""
     box.execute("mkdir -p /difftest/out", cwd="/")
     box.put(HELPERS, "/difftest/.")
     box.execute(PTH, cwd="/")
-    return [dict(command=c, **box.execute(c, timeout=timeout)) for c in row["rebuild_cmds"]]
+    log = [dict(command=c, **box.execute(c, timeout=timeout)) for c in row["rebuild_cmds"]]
+    warm = f"timeout 1200 {runner(row['test_cmds'][0])} --version"
+    return log + [dict(command=warm, **box.execute(warm, timeout=1500))]
 
 
 def put_files(box, files: dict[str, str], dst: str) -> None:

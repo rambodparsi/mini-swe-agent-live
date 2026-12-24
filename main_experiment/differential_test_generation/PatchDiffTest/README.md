@@ -56,8 +56,12 @@ and 2 rewrite their files for the selected tasks only, so run them for all tasks
 ## Notes for the run
 
 - Every container runs the task's `rebuild_cmds` once with network access (they install pinned packages and set up
-  the clock or users), then stages 3b, 4 and 5 cut the network with `docker network disconnect` before tests or the
-  agent run. Stage 3a follows the benchmark: patch, `test_patch`, `rebuild_cmds`, `test_cmds`, with the benchmark's
+  the clock or users), and its pytest command once with `--version`, so that runners managing an environment (`uv run`,
+  `hatch run`, `pdm run`) build it while the network is there; `UV_NO_SYNC=1` keeps `uv run` from re-syncing later.
+  Stages 3b, 4 and 5 then cut the network with `docker network disconnect` before tests or the agent run.
+- A developer-suite run is limited to `suite_timeout`; at the limit pytest gets SIGINT and still writes the outcomes of
+  the tests it finished (`interrupted: true` in `meta.json`). A run that ends without outcomes (killed, or cancelled
+  with Ctrl-C) is an error and is retried the next time the stage runs. Stage 3a follows the benchmark: patch, `test_patch`, `rebuild_cmds`, `test_cmds`, with the benchmark's
   pytest log parser.
 - Commands run with mini-SWE-agent's SWE-bench shell settings (`bash -c`, `BASH_ENV` for the image's conda
   environment), in all stages.

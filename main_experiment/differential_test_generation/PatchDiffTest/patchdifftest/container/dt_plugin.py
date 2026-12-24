@@ -1,6 +1,7 @@
 """pytest plugin, loaded with PYTEST_PLUGINS=dt_plugin (Python 3.8+, inside the container).
 
-Writes $DT_OUT/outcomes.json from the main process (also under xdist): {test id: outcome} with outcome passed, failed
+Writes $DT_OUT/outcomes.json and $DT_OUT/session.json (pytest's exit status; 2 = interrupted, e.g. by the time limit)
+from the main process (also under xdist), also when the session is interrupted with SIGINT: {test id: outcome} with outcome passed, failed
 (an assertion failed), error (another exception, or a setup error) or skipped, and $DT_OUT/details.json: {test id:
 {type, message, line, code}} for tests that did not pass, where type and message describe the exception, and line and
 code give the last line of the test file in the traceback. A test file that cannot be imported is one entry, its path,
@@ -57,10 +58,11 @@ def pytest_collectreport(report):
         _outcomes[report.nodeid], _details[report.nodeid] = "error", _detail(report)
 
 
-def pytest_sessionfinish(session):
+def pytest_sessionfinish(session, exitstatus):
     if hasattr(session.config, "workerinput"):
         return
     out = Path(os.environ["DT_OUT"])
+    (out / "session.json").write_text(json.dumps({"exitstatus": int(exitstatus)}))
     for name, data in (("outcomes.json", _outcomes), ("details.json", _details)):
         path = out / name
         previous = json.loads(path.read_text()) if path.exists() else {}

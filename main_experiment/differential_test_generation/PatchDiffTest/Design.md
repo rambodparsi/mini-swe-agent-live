@@ -306,7 +306,10 @@ later stages. Stage 2 also lists the functions each patch adds, modifies or dele
 
 **3a Benchmark run.** For each patch, `test_patch` and the patch are applied to the base commit and the FAIL_TO_PASS and
 PASS_TO_PASS tests are executed with the task's `test_cmds`, following the SWE-bench-Live evaluation (Zhang et al.,
-2025). A patch passes when all of these tests pass. Together with the identical pairs of stage 2, the results determine
+2025). A patch passes when all of these tests pass. A benchmark test that fails under the gold patch in this run fails for
+reasons of the environment, such as the current date or a service, and cannot tell patches apart; as in SWE-bench,
+which keeps only tests that pass with the gold patch, such tests are left out of the pass check of all three patches
+of the task and recorded in `benchmark.csv`. Together with the identical pairs of stage 2, the results determine
 the outcome class of each task and the role of each pair. Computing pass/fail within the module makes the positive
 controls independent of earlier evaluations.
 
@@ -314,7 +317,8 @@ controls independent of earlier evaluations.
 and once with each patch applied; as in PatchDiff, each patch's run traces calls to the functions that this patch
 changes, and the runs of the two patches of a pair together give the pair's traces. The traces yield, for every changed
 function of either patch, the entry points through which developer tests reach it, together with example tests and the
-shortest traces. An entry point is a function: module-level code that runs when a test module is imported is not one.
+shortest traces. A traced function records at most 20 distinct call stacks per developer test, so that a function
+called millions of times does not slow the suite many times over. An entry point is a function: module-level code that runs when a test module is imported is not one.
 A trace starts at the test function that made the call; PatchDiff starts it at the first frame of the last test file,
 which can be a test helper rather than a test. At most 10 targets are kept per pair, chosen in rounds so that varied
 code gets a slot. Entry points are grouped by the changed function their shortest trace reaches. The first round takes

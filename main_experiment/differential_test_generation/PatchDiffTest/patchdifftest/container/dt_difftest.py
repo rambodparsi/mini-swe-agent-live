@@ -56,7 +56,7 @@ def run(version, test, trace):
     out = STORE / "out" / "run"
     shutil.rmtree(str(out), ignore_errors=True)
     out.mkdir(parents=True)
-    env = dict(os.environ, DT_OUT=str(out), PYTEST_PLUGINS="dt_plugin")
+    env = dict(os.environ, DT_OUT=str(out), PYTEST_PLUGINS="dt_plugin", UV_NO_SYNC="1")
     env["PYTHONPATH"] = str(STORE) + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     switch(version, trace)
     try:

@@ -5,6 +5,7 @@ and benchmark_tests.csv."""
 import gzip
 import json
 import re
+import shlex
 import time
 
 from patchdifftest.box import APPLY, DockerBox, check, put_files, start
@@ -15,7 +16,7 @@ from patchdifftest.traces import clean, entry_points, full_name, instrument, ran
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 STATUSES = ("PASSED", "FAILED", "SKIPPED", "ERROR", "XFAIL")
-ENV = "export DT_OUT=/difftest/out PYTEST_PLUGINS=dt_plugin PYTHONPATH=/difftest${PYTHONPATH:+:$PYTHONPATH}; "
+ENV = "export DT_OUT=/difftest/out PYTEST_PLUGINS=dt_plugin UV_NO_SYNC=1 PYTHONPATH=/difftest${PYTHONPATH:+:$PYTHONPATH}; "
 
 
 def parse_pytest_log(log: str) -> dict[str, str]:
@@ -74,20 +75,26 @@ def suite_run(cfg: Config, row: dict, repo, name: str, functions: list[dict]) ->
         put_files(box, {p: s for p, (s, _) in instrumented.items()}, "/testbed")
         box.execute("chmod -R a+rwX /difftest", cwd="/")
         box.disconnect()
-        output = "".join(box.execute(ENV + c, timeout=timeout)["output"] + "\n" for c in row["test_cmds"])
+        # at the time limit pytest gets SIGINT and still writes its outcomes; KILL follows 5 minutes later
+        limited = lambda c: f"{ENV}timeout -s INT -k 300 {timeout} bash -c {shlex.quote(c)}"  # noqa: E731
+        output = "".join(box.execute(limited(c), timeout=timeout + 900)["output"] + "\n" for c in row["test_cmds"])
         out.mkdir(parents=True, exist_ok=True)
         box.get("/difftest/out/.", out)
     finally:
         box.cleanup()
+    (out / "run_output.txt").write_text("\n".join(output.splitlines()[-300:]) + "\n")
+    if not (out / "outcomes.json").exists():  # killed or cancelled: no result, so the job is retried next time
+        raise RuntimeError(f"the developer suite of {name} ended without outcomes; see {out / 'run_output.txt'}")
     raw = [json.loads(x) for f in out.glob("traces.*.jsonl") for x in f.read_text().splitlines()]
     for f in [*out.glob("traces.*.jsonl"), *out.glob("modules.*.txt")]:
         f.unlink()
     traces = clean(raw, "/testbed", {f"/testbed/{p}": ins for p, (_, ins) in instrumented.items()})
     (out / "traces.json.gz").write_bytes(gzip.compress(json.dumps(traces).encode()))
-    (out / "run_output.txt").write_text("\n".join(output.splitlines()[-300:]) + "\n")
-    outcomes = json.loads((out / "outcomes.json").read_text()) if (out / "outcomes.json").exists() else {}
+    outcomes = json.loads((out / "outcomes.json").read_text())
+    session = json.loads((out / "session.json").read_text()) if (out / "session.json").exists() else {}
     meta = dict(instance_id=row["instance_id"], version=name, tests=len(outcomes), traces=len(traces),
-                functions=sum(map(len, names.values())), seconds=round(time.time() - start_time))  # fmt: skip
+                functions=sum(map(len, names.values())), seconds=round(time.time() - start_time),
+                interrupted=session.get("exitstatus") == 2)  # fmt: skip
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
     return meta
 
@@ -152,6 +159,19 @@ def benchmark_result(cfg: Config, instance: str, name: str) -> dict | None:
     return None
 
 
+def exclude_environment_failures(results: list[dict]) -> list[dict]:
+    """Benchmark tests that fail under the gold patch in this run fail for reasons of the environment (a date, a
+    service, a dependency), not of a patch: as in SWE-bench, which keeps only tests that pass with the gold patch, they
+    are left out of the pass check of all three patches of the task."""
+    gold = set(json.loads(next(r for r in results if r["patch"] == "gold")["failed_tests"]))
+    out = []
+    for r in results:
+        failed = [t for t in json.loads(r["failed_tests"]) if t not in gold]
+        out.append(dict(r, passed=str(r.get("applied", True)) == "True" and not failed, failed_tests=json.dumps(failed),
+                        excluded_tests=json.dumps(sorted(gold))))  # fmt: skip
+    return out
+
+
 def run(cfg: Config, workers: int, force: bool = False) -> None:
     """One job per container run: three benchmark runs and four developer-suite runs per task."""
     rows, all_pairs = cfg.rows(), pairs(cfg)
@@ -188,6 +208,8 @@ def summarize(cfg: Config, rows: dict, all_pairs: list[dict], functions: list[di
     bench, roles, targets, diffs, bench_tests, incomplete = [], [], [], [], [], []
     for instance in sorted({p["instance_id"] for p in all_pairs}):
         results = [benchmark_result(cfg, instance, name) for name in PATCHES]
+        if None not in results:
+            results = exclude_environment_failures(results)
         if None in results or not all(cfg.out("devsuite", instance, v, "meta.json").exists() for v in ("base", *PATCHES)):
             incomplete.append(instance)
             continue
@@ -213,7 +235,7 @@ def summarize(cfg: Config, rows: dict, all_pairs: list[dict], functions: list[di
             diffs += [dict(instance_id=instance, pair=pair["pair"], test=t, outcome_base=outcomes["base"].get(t, ""),
                            outcome_patch_1=outcomes[a][t], outcome_patch_2=outcomes[b][t])
                       for t in sorted(set(outcomes[a]) & set(outcomes[b])) if outcomes[a][t] != outcomes[b][t]]  # fmt: skip
-    write_csv(cfg.out("benchmark.csv"), bench, ["instance_id", "patch", "passed", "failed_tests"])
+    write_csv(cfg.out("benchmark.csv"), bench, ["instance_id", "patch", "passed", "failed_tests", "excluded_tests"])
     write_csv(cfg.out("roles.csv"), roles, ["instance_id", "pair", "role", "outcome_class"])
     write_csv(cfg.out("targets.csv"), targets, ["instance_id", "pair", "rank", "file", "function", "patch",
                                                 "trace_length", "reached_by_developer_tests", "reaches"])  # fmt: skip
