@@ -13,7 +13,7 @@ from jinja2 import StrictUndefined, Template
 from patchdifftest.box import DockerBox, setup_pair
 from patchdifftest.display import run_jobs
 from patchdifftest.common import (MODULE, Config, checkout, code_patch, pairs, patch_text, project_modules, read_csv,
-                                  runner, split_diff, write_csv)  # fmt: skip
+                                  split_diff, task_runner, write_csv)  # fmt: skip
 
 WORK_FILES = ("analysis.md", "test_diff.py", "target_report.json")
 
@@ -25,7 +25,7 @@ def pair_inputs(cfg: Config, row: dict, pair: dict) -> dict:
     diffs = [code_patch(patch_text(cfg, instance, pair[k])) for k in ("patch_1", "patch_2")]
     context = json.loads(cfg.out("devsuite", instance, pair["pair"], "context.json").read_text())
     return dict(diffs=diffs, files=sorted(set(split_diff(diffs[0])) | set(split_diff(diffs[1]))),
-                test_dir=context["test_dir"], runner=runner(row["test_cmds"][0]),
+                test_dir=context["test_dir"], runner=task_runner(row["test_cmds"]),
                 project=project_modules(checkout(cfg, row)), context=context)  # fmt: skip
 
 

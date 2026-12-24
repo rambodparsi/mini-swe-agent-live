@@ -115,6 +115,13 @@ def pairs(cfg: Config) -> list[dict]:
     return [p for p in read_csv(cfg.out("pairs.csv")) if p["instance_id"] in ids]
 
 
+def task_runner(test_cmds: list[str]) -> str:
+    """runner() of the first test command that runs pytest or an environment's runner; the first command of a few
+    tasks only prints a script (`cat ./scripts/test.sh`)."""
+    found = [c for c in test_cmds if re.search(r"\bpytest\b|\b(poetry|pdm|uv|hatch) run\b", c)]
+    return runner(found[0] if found else test_cmds[0])
+
+
 def runner(test_cmd: str) -> str:
     """The command that runs pytest in the task's environment, without the task's own pytest options.
 

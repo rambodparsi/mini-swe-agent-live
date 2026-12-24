@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from patchdifftest.common import MODULE, runner
+from patchdifftest.common import MODULE, task_runner
 
 HELPERS = MODULE / "patchdifftest" / "container"
 RUNNING: set[str] = set()  # containers of this process, removed on Ctrl-C
@@ -131,7 +131,7 @@ def start(box, row: dict, timeout: int) -> list[dict]:
     box.execute(PTH, cwd="/")
     log = [dict(command=c, **box.execute(c, timeout=timeout)) for c in row["rebuild_cmds"]]
     box.execute("git config --global --add safe.directory '*'", cwd="/")  # again, in case rebuild_cmds reset HOME
-    warm = f"timeout 1200 {runner(row['test_cmds'][0])} --version"
+    warm = f"timeout 1200 {task_runner(row['test_cmds'])} --version"
     return log + [dict(command=warm, **box.execute(warm, timeout=1500))]
 
 

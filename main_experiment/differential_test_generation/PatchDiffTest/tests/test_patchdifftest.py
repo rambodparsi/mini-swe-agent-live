@@ -8,7 +8,7 @@ import pytest
 
 MODULE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODULE))
-from patchdifftest.common import runner  # noqa: E402
+from patchdifftest.common import runner, task_runner  # noqa: E402
 from patchdifftest.container.dt_validity import check  # noqa: E402
 from patchdifftest.marks import marks  # noqa: E402
 from patchdifftest.normalize import normalize  # noqa: E402
@@ -164,3 +164,8 @@ def test_tests_failing_under_gold_are_left_out_of_the_pass_check():
                dict(patch="ami", applied=True, failed_tests=json.dumps([token]))]  # fmt: skip
     out = {r["patch"]: (r["passed"], json.loads(r["failed_tests"])) for r in exclude_environment_failures(results)}
     assert out == {"gold": (True, []), "mini": (False, [options]), "ami": (True, [])}
+
+
+def test_task_runner_skips_a_command_that_runs_no_tests():
+    cmds = ["cat ./scripts/test.sh", "poetry run pytest -n auto -rA tests"]
+    assert (task_runner(cmds), task_runner(["pytest -rA"])) == ("poetry run pytest", "pytest")
