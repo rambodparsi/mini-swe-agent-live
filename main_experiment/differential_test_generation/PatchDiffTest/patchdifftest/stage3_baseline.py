@@ -201,7 +201,8 @@ def run(cfg: Config, workers: int, force: bool = False) -> None:
             else:
                 skipped += 1
     run_jobs("stage 3", jobs, workers, skipped, cfg.out("errors_stage3.txt"))
-    summarize(cfg, rows, all_pairs, functions, static)
+    every = read_csv(cfg.out("pairs.csv"))  # the summary covers every task, also after --only
+    summarize(cfg, Config.load_rows(cfg, {p["instance_id"] for p in every}), every, functions, static)
 
 
 def summarize(cfg: Config, rows: dict, all_pairs: list[dict], functions: list[dict], static: dict) -> None:

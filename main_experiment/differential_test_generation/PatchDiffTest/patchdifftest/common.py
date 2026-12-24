@@ -56,6 +56,10 @@ class Config:
         ids = set(self.ids())
         return {r["instance_id"]: r for r in map(json.loads, self.dataset.open()) if r["instance_id"] in ids}
 
+    @staticmethod
+    def load_rows(cfg: "Config", ids: set[str]) -> dict[str, dict]:
+        return {r["instance_id"]: r for r in map(json.loads, cfg.dataset.open()) if r["instance_id"] in ids}
+
     def out(self, *parts: str) -> Path:
         return self.output.joinpath(*parts)
 

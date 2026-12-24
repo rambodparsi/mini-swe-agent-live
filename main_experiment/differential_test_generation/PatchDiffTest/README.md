@@ -31,6 +31,8 @@ rerunning the stage retries only the unfinished jobs. Ctrl-C removes the contain
 
 `--only <instance_id>` (repeatable) limits a stage to some tasks; finished work is skipped unless `--force`. Stages 1
 and 2 rewrite their files for the selected tasks only, so run them for all tasks before the full run of stages 3–5.
+The summaries of stages 3–5 (`benchmark.csv`, `roles.csv`, `targets.csv`, `runs.csv`, `tests.csv`, `coverage.csv`,
+`pair_results.csv`, ...) always cover every finished task or pair, also after a run with `--only`.
 `generate --prompts-only` writes the prompts without running the agent, to inspect them first.
 `python -m pytest $M/tests` runs the module's tests (no Docker needed).
 

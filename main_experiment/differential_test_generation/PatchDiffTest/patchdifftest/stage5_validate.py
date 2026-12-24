@@ -151,7 +151,8 @@ def run(cfg: Config, workers: int, force: bool = False) -> None:
     jobs = [(p["instance_id"], p["pair"], lambda p=p: one(p)) for p in todo]
     run_jobs("stage 5", jobs, workers, len(generated) - len(todo), cfg.out("errors_stage5.txt"))
     tests, coverage, results = [], [], []
-    for p in (p for p in generated if (folder(p) / "validated.json").exists()):
+    every = read_csv(cfg.out("pairs.csv"))  # the summary covers every validated pair, also after --only
+    for p in (p for p in every if (folder(p) / "validated.json").exists()):
         v = json.loads((folder(p) / "validated.json").read_text())
         tests += v["tests"]
         coverage += v["coverage"]
@@ -162,4 +163,4 @@ def run(cfg: Config, workers: int, force: bool = False) -> None:
                                             "reused"])  # fmt: skip
     write_csv(cfg.out("coverage.csv"), coverage, ["instance_id", "pair", "target", "reached"])
     write_csv(cfg.out("pair_results.csv"), results, ["instance_id", "pair", "role", "result", "reason"])
-    print(f"stage 5: {len(results)} of {len(pairs(cfg))} pairs validated: {dict(Counter(r['result'] for r in results))}")
+    print(f"stage 5: {len(results)} of {len(every)} pairs validated: {dict(Counter(r['result'] for r in results))}")
