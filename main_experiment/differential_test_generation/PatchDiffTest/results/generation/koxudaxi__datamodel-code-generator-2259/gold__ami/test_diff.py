@@ -4,34 +4,36 @@ from datamodel_code_generator.__main__ import main
 
 
 def test_main_numeric_enum_default(tmp_path):
-    """Check whether integer enum defaults can be resolved without a string-method error."""
+    """Check numeric enum matching instead of failure on a numeric default."""
     schema = {
-        "title": "Record", "type": "object",
-        "definitions": {"Level": {"type": "integer", "enum": [1, 2]}},
-        "properties": {"level": {"$ref": "#/definitions/Level", "default": 2}},
+        "title": "Example",
+        "type": "object",
+        "properties": {"value": {"$ref": "#/definitions/Choice", "default": 2}},
+        "definitions": {"Choice": {"type": "integer", "enum": [1, 2]}},
     }
-    source = tmp_path / "schema.json"
-    output = tmp_path / "model.py"
-    source.write_text(json.dumps(schema))
-    result = main(["--input", str(source), "--input-file-type", "jsonschema",
-                   "--output", str(output), "--set-default-enum-member",
-                   "--disable-timestamp"])
+    input_path = tmp_path / "schema.json"
+    output_path = tmp_path / "model.py"
+    input_path.write_text(json.dumps(schema))
+    result = main(["--input", str(input_path), "--input-file-type", "jsonschema",
+                   "--output", str(output_path), "--disable-timestamp",
+                   "--set-default-enum-member"])
     assert result == 0
-    assert "    level: Optional[Level] = Level.integer_2" in output.read_text().splitlines()
+    assert "    value: Optional[Choice] = Choice.integer_2" in output_path.read_text().splitlines()
 
 
-def test_main_quoted_string_enum_default(tmp_path):
-    """Check whether boundary quotes cause a distinct enum member to be selected."""
+def test_main_quoted_enum_default(tmp_path):
+    """Check exact string matching instead of matching an earlier quoted value."""
     schema = {
-        "title": "Record", "type": "object",
-        "definitions": {"Choice": {"type": "string", "enum": ["plain", '"plain"']}},
-        "properties": {"choice": {"$ref": "#/definitions/Choice", "default": '"plain"'}},
+        "title": "Example",
+        "type": "object",
+        "properties": {"value": {"$ref": "#/definitions/Choice", "default": "red"}},
+        "definitions": {"Choice": {"type": "string", "enum": ['"red"', "red"]}},
     }
-    source = tmp_path / "schema.json"
-    output = tmp_path / "model.py"
-    source.write_text(json.dumps(schema))
-    result = main(["--input", str(source), "--input-file-type", "jsonschema",
-                   "--output", str(output), "--set-default-enum-member",
-                   "--disable-timestamp"])
+    input_path = tmp_path / "schema.json"
+    output_path = tmp_path / "model.py"
+    input_path.write_text(json.dumps(schema))
+    result = main(["--input", str(input_path), "--input-file-type", "jsonschema",
+                   "--output", str(output_path), "--disable-timestamp",
+                   "--set-default-enum-member"])
     assert result == 0
-    assert "    choice: Optional[Choice] = Choice.field_plain_" in output.read_text().splitlines()
+    assert "    value: Optional[Choice] = Choice.red" in output_path.read_text().splitlines()

@@ -1,45 +1,53 @@
-# Patch comparison
+# Patch comparison and test plan
 
-All three targets reach Parser's default-enum-member conversion when
-`set_default_enum_member` is enabled. Parser.parse does so directly; generate
-constructs and runs a parser; main passes the CLI option through generate.
+## Behavioral differences
 
-Patch 1 skips only None defaults. Patch 2 retains the original truthiness
-check and skips all falsy defaults. Thus a numeric enum default of 0, a
-boolean enum default of false, and a string enum default of the empty string
-can become enum-member expressions under Patch 1 but remain literals under
-Patch 2. Inputs must enable default-enum-member conversion and define a
-property referring to an enum containing that default.
+1. The enum-default substitution pass differs in its guard. Patch 1 skips only
+   `None`, whereas Patch 2 skips every falsy default. With enum-member defaults
+   enabled, valid defaults of integer zero, boolean false, and the empty string
+   therefore reach member lookup only in Patch 1. This can change generated field
+   defaults from raw literals into enum member references. `None` is skipped by
+   both patches; truthy defaults reach lookup in both.
+2. Member lookup also differs. For strings Patch 1 compares only with the repr;
+   for other values it compares only with the original value. Patch 2 compares
+   with both representations, in field order. Thus Patch 2 can additionally
+   match a raw string or a repr-encoded non-string. Ordinary string enums store
+   repr-encoded strings, while numeric enums can store numeric values, so these
+   ordinary truthy cases need not differ. Representation collisions or enum
+   fields stored in the alternative representation could expose this second
+   difference. It is not enough to call the lookup directly: all tests must
+   reach it through the requested public entry points.
 
-The member lookup changes differ too: Patch 1 compares strings with their
-repr and non-strings directly. Patch 2 accepts either repr or the original
-value. Patch 2 therefore additionally accepts a raw string matching a string
-value, or a repr string matching a non-string value. Whether those storage
-forms arise through ordinary schema parsing needs observation; the falsy
-cases already expose the parser-level difference without constructing or
-modifying internal models.
+## Public call paths and revealing inputs
 
-Planned independent public-interface cases:
-- Parser.parse via JsonSchemaParser: referenced integer enum, default 0.
-- generate: referenced string enum, default empty string.
-- main: referenced boolean enum, default false and CLI conversion flag.
+- `Parser.parse`: instantiate the public `JsonSchemaParser` subclass with a JSON
+  schema string and `set_default_enum_member=True`. Its inherited parse method
+  executes the enum-default substitution pass. Use an optional integer-enum
+  property with default 0 to reveal the guard difference and numeric lookup.
+- `generate`: supply a JSON Schema and enable `set_default_enum_member`; generate
+  invokes the parser and writes the resulting models. Use a string enum with an
+  empty-string default to reveal the guard difference on a quoted string value.
+- `main`: use JSON Schema input/output files and the CLI option
+  `--set-default-enum-member`. The CLI calls generate, which calls parse and the
+  same substitution pass. Use a boolean enum with default false to reveal the
+  guard difference on a boolean value.
 
-Tests will inspect generated output, not project source or private state.
+The generated source is the public observable result. Tests will assert only
+output behavior actually observed in differential runs. Each entry point gets
+one small test with a distinct input class. No project internals, source
+inspection, replacement project code, or runtime clock values are needed.
 
-## Observed results
+## Observations from differential execution
 
-Using the preinstalled Poetry environment, difftest confirmed all three tests
-pass under Patch 1 and fail under Patch 2 (and the base commit).
-The observed generated declarations under Patch 1 are:
+With Patch 1 the generated field lines are respectively:
 
 - `choice: Optional[Choice] = Choice.integer_0`
 - `choice: Optional[Choice] = Choice.field_`
 - `choice: Optional[Choice] = Choice.boolean_False`
 
-Patch 2 instead emits defaults `0`, `''`, and `False`, respectively.
-Each final test asserts the corresponding observed Patch 1 declaration.
-No private model construction, project replacement, or source inspection is
-used by the tests. The lookup-storage difference is not separately tested:
-these three public schema cases distinguish the patches at the earlier
-truthiness gate and cover each requested entry point with a distinct input
-class.
+With Patch 2 they are respectively raw `0`, `''`, and `False` defaults.
+The CLI returns `Exit.OK` with both patches. These observations confirm the
+falsy-default guard difference across three distinct JSON Schema value classes.
+The tests assert the observed Patch 1 outputs; they do not assume either patch
+is correct. No separate representation-only difference is needed to distinguish
+the patches through the requested interfaces.

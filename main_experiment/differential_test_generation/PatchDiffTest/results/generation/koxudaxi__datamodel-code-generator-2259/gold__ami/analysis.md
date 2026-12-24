@@ -1,50 +1,50 @@
-# Behavioral analysis
+# Patch behavior analysis
 
-The public entry point under test is `datamodel_code_generator.__main__.main`.
-With `--set-default-enum-member`, its generation pipeline reaches
-`Enum.find_member` while resolving a property's enum-valued default.
+## Target and public call path
 
-Patch 1 preserves exact representation matching and additionally compares the
-stored default directly to the input value. Patch 2 instead calls `.strip()`
-on every stored default and compares stringified inputs after stripping all
-leading/trailing single and double quote characters, before trying the old
-representation comparison.
+The target is `datamodel_code_generator.__main__.main`. With JSON Schema input
+and `--set-default-enum-member`, generation reaches the parser's enum-default
+selection step, which calls `Enum.find_member`. Thus generated Python defaults
+(or CLI generation failures) expose differences without calling internal APIs.
 
-Potential observable differences to exercise through JSON Schema input:
+## Differences and revealing inputs
 
-1. Numeric enum defaults: if stored as numbers, Patch 1 can resolve them by
-   equality, whereas Patch 2 raises AttributeError when calling `.strip()`.
-   Input: an integer enum definition referenced by a property with a numeric
-   default, using `--set-default-enum-member`.
-2. Strings whose boundary quotes are meaningful: Patch 2 can conflate an
-   unquoted member with a quoted default and select the first member instead
-   of the exact one. Input: a string enum containing both `plain` and a
-   quote-wrapped `plain`, with the quoted string as the property default.
-3. Escaped string representations: Patch 2's stripped representation may
-   conflate distinct members before an exact match is reached. A separate
-   case will only be retained if it exposes behavior not already covered by
-   the boundary-quote case.
+1. Patch 1 compares a stored field default against both `repr(value)` and the
+   original value. Patch 2 first calls `.strip()` on every encountered field
+   default. If numeric enum defaults are stored as numbers, Patch 1 can match
+   them directly, whereas Patch 2 raises an attribute error. An object property
+   referring to an integer enum, with an integer default, reveals this through
+   CLI success versus failure. The runtime probe will establish the actual
+   representation used by generation.
 
-Tests will use only `main`, schema files created in the test's temporary
-folder, its return value, and the generated output. No project implementation
-will be replaced or inspected. Observations from difftest will determine
-which candidate behaviors become final assertions.
+2. Patch 2 removes any run of single or double quote characters at both ends
+   of the string form of the requested value and the stored default, before
+   trying the original repr comparison. This can conflate distinct string enum
+   values and select an earlier member instead of the exact match selected by
+   Patch 1. A referenced string enum with values `"'red'"` and `"red"`, in that
+   order, and default `"red"`, reveals this in the generated member reference.
 
-## Verified outcomes
+3. Patch 2's string conversion does not decode Python representation escapes.
+   Its quote stripping can nevertheless conflate string values whose actual
+   leading/trailing quote characters differ. This belongs to the same class as
+   item 2 and does not need a duplicate test.
 
-The exploratory difftest runs confirmed two independent differences:
+All probes and final assertions will use temporary JSON Schema input files,
+CLI arguments, and generated output files. No project implementation will be
+read or replaced. Assertions will be chosen after observing difftest output.
 
-* Integer enum `[1, 2]`, referenced property default `2`: Patch 1 returns
-  `Exit.OK` and emits `level: Optional[Level] = Level.integer_2`. Patch 2
-  returns `Exit.ERROR` and creates no output file. The unpatched version
-  succeeds but leaves the default as the literal `2`.
-* String enum `["plain", "\"plain\""]`, referenced property default
-  `"\"plain\"`: both patches return `Exit.OK`. Patch 1 emits
-  `choice: Optional[Choice] = Choice.field_plain_`, selecting the exact
-  quoted value. Patch 2 emits `choice: Optional[Choice] = Choice.plain`,
-  selecting the earlier unquoted value instead.
+## Observed results and final test selection
 
-The final two tests assert the observed Patch 1 behavior. They cover different
-failure classes: inability to generate numeric defaults, and successful
-but different selection for strings with meaningful boundary quotes. No
-third test is needed to repeat the quote-normalization difference.
+- Integer enum `[1, 2]`, default `2`: Patch 1 returns CLI status 0 and generates
+  `value: Optional[Choice] = Choice.integer_2`. Patch 2 returns status 1 and
+  creates no output file. The base returns status 0 but leaves default `2`.
+- The initial single-quoted string example does not distinguish the patches:
+  generation escapes the embedded single quotes, and both select `Choice.red`.
+- Using enum values `['"red"', 'red']` instead does distinguish them. Both return
+  status 0. Patch 1 generates `value: Optional[Choice] = Choice.red`, whereas
+  Patch 2 generates `value: Optional[Choice] = Choice.field_red_`, referring to
+  the earlier member whose actual value includes double quotes.
+
+The final two tests assert these observed Patch 1 behaviors. The first covers
+numeric handling and the second covers string identity/order-sensitive quote
+stripping. They exercise distinct differences through the public CLI.
