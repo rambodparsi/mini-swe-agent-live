@@ -125,9 +125,12 @@ def start(box, row: dict, timeout: int) -> list[dict]:
     network: runners that manage an environment (uv run, hatch run, pdm run) build it then, and later runs, offline,
     use it (UV_NO_SYNC=1 keeps `uv run` from re-syncing). Returns the log."""
     box.execute("mkdir -p /difftest/out", cwd="/")
+    # rebuild_cmds may hand /testbed to another user (runuser tasks); git, run as root, then refuses it as "dubious"
+    box.execute("git config --global --add safe.directory '*'", cwd="/")
     box.put(HELPERS, "/difftest/.")
     box.execute(PTH, cwd="/")
     log = [dict(command=c, **box.execute(c, timeout=timeout)) for c in row["rebuild_cmds"]]
+    box.execute("git config --global --add safe.directory '*'", cwd="/")  # again, in case rebuild_cmds reset HOME
     warm = f"timeout 1200 {runner(row['test_cmds'][0])} --version"
     return log + [dict(command=warm, **box.execute(warm, timeout=1500))]
 
