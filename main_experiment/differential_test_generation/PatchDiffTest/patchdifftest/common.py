@@ -38,13 +38,15 @@ class Config:
     reuse_threshold: float
     docker: dict
     agent: dict
+    samples_table: Path | None = None
     only: list[str] = field(default_factory=list)
 
     @classmethod
     def load(cls, path: Path, only: list[str] | None = None) -> "Config":
         raw = yaml.safe_load(path.read_text())
-        for key in ("dataset", "instances", "output", "repo_cache"):
-            raw[key] = ROOT / raw[key]
+        for key in ("dataset", "instances", "output", "repo_cache", "samples_table"):
+            if raw.get(key):
+                raw[key] = ROOT / raw[key]
         for agent in raw["agents"].values():
             agent["preds"] = ROOT / agent["preds"]
         return cls(**raw, only=only or [])
@@ -52,13 +54,10 @@ class Config:
     def ids(self) -> list[str]:
         return self.only or self.instances.read_text().split()
 
-    def rows(self) -> dict[str, dict]:
-        ids = set(self.ids())
+    def rows(self, ids: set[str] | None = None) -> dict[str, dict]:
+        """Dataset rows of the selected tasks, or of `ids`."""
+        ids = ids or set(self.ids())
         return {r["instance_id"]: r for r in map(json.loads, self.dataset.open()) if r["instance_id"] in ids}
-
-    @staticmethod
-    def load_rows(cfg: "Config", ids: set[str]) -> dict[str, dict]:
-        return {r["instance_id"]: r for r in map(json.loads, cfg.dataset.open()) if r["instance_id"] in ids}
 
     def out(self, *parts: str) -> Path:
         return self.output.joinpath(*parts)

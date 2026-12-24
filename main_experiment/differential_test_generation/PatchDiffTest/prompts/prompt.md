@@ -16,7 +16,7 @@ are filled in for each pair; everything else is sent word for word. The prompt c
 | sections of `<developer_tests>` | for each target that developer tests reach: one developer test and its shortest call trace to a modified function; one trace when it is the same under both patches apart from line numbers, otherwise one per patch. The whole part is left out when no developer test reaches any target | stage 3 (`context.json`) |
 | `[project module]` | the project's first top-level module name followed by `.module` (in the V2 example) | the repository at `base_commit` |
 | `[test folder]` | the folder where `difftest` places the test file: the folder whose tests most often reach the changed code | stage 3 (`context.json`) |
-| `[pytest command]` | the pytest part of the task's first test command | dataset field `test_cmds` |
+| `[pytest command]` | the pytest part of the first command in the task's `test_cmds` that runs tests | dataset field `test_cmds` |
 
 ## System message
 

@@ -1,7 +1,7 @@
 """Progress of stages 3-5, adapted from swe-patch-evaluator's display: on a terminal a live panel (progress bar, result
 counts, one row per running job); otherwise, e.g. in a log file, one line per finished job. `run_jobs` runs the jobs
-in parallel: a job that raises is counted as an error and written to results/errors_<stage>.txt, and the other jobs go
-on; Ctrl-C removes the containers this process started."""
+in parallel: a job that raises is counted as an error and written to errors_stage<N>.txt of the run, and the other jobs
+go on; every finished job gets its row in the run's timing.csv; Ctrl-C removes the containers this process started."""
 
 import queue
 import sys
@@ -79,25 +79,32 @@ class Display:
                 self.console.print(f"[{self.done}/{self.total}] {task} {job}: {result} ({minutes:.1f} min)")
 
 
-def run_jobs(title: str, jobs: list[tuple[str, str, Callable[[], str]]], workers: int, skipped: int, errors) -> None:
-    """jobs: (task, job name, function returning a result label). errors: path of the error log of this stage."""
+def run_jobs(cfg, stage: str, jobs: list[tuple[str, str, Callable]], workers: int, skipped: int) -> dict:
+    """jobs: (task, item, function returning a result label, or a label and extra columns of timing.csv). Returns the
+    counts that run.json records."""
     from patchdifftest.box import remove_running
+    from patchdifftest.runs import now, record_job
 
+    title, errors = f"stage {stage}", cfg.out(f"errors_stage{stage}.txt")
     free = queue.Queue()
     for w in range(1, workers + 1):
         free.put(w)
     log = []
 
     def work(task, name, fn, display):
-        w = free.get()
+        w, start, begun, extra = free.get(), time.time(), now(), {}
         display.start(w, task, name)
         try:
             result = fn()
+            if isinstance(result, tuple):
+                result, extra = result
         except Exception as e:  # one failing job must not stop a run of hours; the error is logged
             result = "error"
             log.append(f"## {task} {name}\n{type(e).__name__}: {e}\n{traceback.format_exc()}\n")
         finally:
             free.put(w)
+        record_job(cfg, dict(stage=stage, instance_id=task, item=name, start=begun, end=now(),
+                             seconds=round(time.time() - start), status=result, **extra))  # fmt: skip
         display.finished(w, task, name, result)
 
     with Display(title, len(jobs), workers, skipped) as display, ThreadPoolExecutor(workers) as pool:
@@ -117,3 +124,4 @@ def run_jobs(title: str, jobs: list[tuple[str, str, Callable[[], str]]], workers
                     f.write(f"# {time.strftime('%Y-%m-%d %H:%M:%S')}\n" + "".join(log))
     if log:
         print(f"{len(log)} jobs failed; see {errors}")
+    return dict(workers=workers, jobs=len(jobs), skipped=skipped, errors=len(log))

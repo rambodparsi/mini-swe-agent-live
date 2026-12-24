@@ -304,7 +304,7 @@ later stages. Stage 2 also lists the functions each patch adds, modifies or dele
 
 *Figure 5. Stage 3 runs the benchmark tests (3a) and the developer suite with call tracing (3b) in the task image.*
 
-**3a Benchmark run.** For each patch, `test_patch` and the patch are applied to the base commit and the FAIL_TO_PASS and
+**3a Benchmark run.** For each patch, the patch and then `test_patch` are applied to the base commit and the FAIL_TO_PASS and
 PASS_TO_PASS tests are executed with the task's `test_cmds`, following the SWE-bench-Live evaluation (Zhang et al.,
 2025). A patch passes when all of these tests pass. A benchmark test that fails under the gold patch in this run fails for
 reasons of the environment, such as the current date or a service, and cannot tell patches apart; as in SWE-bench,
@@ -360,7 +360,7 @@ The agent is mini-SWE-agent, a minimal agent in the tradition of SWE-agent
 ([Yang et al., 2024](https://doi.org/10.52202/079017-1601)), with `openai/gpt-6.1-sol` as the model. It works in a
 container that holds the base commit in `/testbed`, copies of the repository with Patch 1 and Patch 2 applied in
 `/patch1` and `/patch2`, a working directory `/work`, and the `difftest` command. `difftest` runs a test file with the
-pytest part of the task's `test_cmds`, after the task's `rebuild_cmds`, in fresh copies of the base commit, Patch 1
+pytest part of the first command in the task's `test_cmds` that runs tests, after the task's `rebuild_cmds`, in fresh copies of the base commit, Patch 1
 and Patch 2, and reports each test's outcome under the three versions together with warnings for the validity rules
 V1–V3. The agent can apply `difftest` to its own tests and to the repository's developer tests. Yang et al. (2024) show that the
 interface between an agent and its environment affects agent performance; `difftest` provides the one operation the
@@ -414,20 +414,33 @@ Finally, each pair receives one result according to Figure 9.
 
 ## 6. Artifacts
 
+Each run of the experiment writes its artifacts to a folder of its own, `runs/<sample set>/<run>/`. The sample set is
+named by its number of tasks and a hash of their identifiers, and its runs are numbered `run_1`, `run_2`, and so on;
+repeated runs on the same set use the same tasks, patches and settings and differ only in the generator's output. A run
+folder holds a copy of the configuration and of the task list, `samples.csv`, `run.json` and `timing.csv` beside the
+artifacts of the five stages. Stage 3 involves no LLM and depends only on the tasks, the patches and the settings; a run
+whose stage-3 inputs match those of an earlier run of the set may take over that run's stage-3 artifacts instead of
+executing the stage again, and records that it did.
+
 | Artifact | Columns or content | Written by | Read by |
 |---|---|---|---|
+| `samples.csv` | instance_id, repo, base_commit, numbers of FAIL_TO_PASS and PASS_TO_PASS tests, the sampling table's columns | new run | – |
+| `run.json` | set, run, date, commit, model, fingerprint of the stage-3 inputs, reused stage 3, every invocation of every stage (start, end, seconds, workers, jobs, errors) | new run, 1–5 | – |
+| `timing.csv` | stage, instance_id, item, start, end, seconds, status; for stage 4 api_calls, prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens, cost | 3–5 | – |
 | `patches/<instance_id>/<patch>.diff` | gold, mini and ami patch | 1 | 2–5 |
 | `pairs.csv` | instance_id, pair, patch_1, patch_2 | 1 | 2–5 |
 | `static_pairs.csv` | instance_id, pair, identical | 2 | 3 |
 | `changed_functions.csv` | instance_id, patch, file, function, change | 2 | 3 |
-| `benchmark.csv` | instance_id, patch, passed, failed_tests | 3 | – |
+| `benchmark/<instance_id>/<patch>.json` | result of the benchmark run of one patch | 3 | 3 |
+| `benchmark.csv` | instance_id, patch, passed, failed_tests, excluded_tests | 3 | – |
 | `roles.csv` | instance_id, pair, role, outcome_class | 3 | 5 |
 | `targets.csv` | instance_id, pair, rank, file, function, patch, trace_length, reached_by_developer_tests, reaches | 3 | 4, 5 |
-| `devsuite/<instance_id>/` | example tests and their shortest traces per target | 3 | 4 |
+| `devsuite/<instance_id>/<version>/` | outcomes, details, traces and meta.json (tests, seconds, interrupted) of the developer suite under base, gold, mini and ami | 3 | 3 |
+| `devsuite/<instance_id>/<pair>/context.json` | test folder, example tests and their shortest traces per target | 3 | 4 |
 | `developer_differences.csv` | instance_id, pair, test, outcome_base, outcome_patch_1, outcome_patch_2 | 3 | – |
 | `benchmark_tests.csv` | instance_id, test, list (FAIL_TO_PASS or PASS_TO_PASS), exists_at_base | 3 | – |
 | `generation/<instance_id>/<pair>/` | prompt.txt, analysis.md, test_diff.py, target_report.json, trajectory.json | 4 | 5 |
-| `runs.csv` | instance_id, pair, verdict, steps, cost, seconds, prompt_version, decoding | 4 | – |
+| `runs.csv` | instance_id, pair, verdict, exit_status, steps, cost, seconds, prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens, prompt_version, model, decoding | 4 | – |
 | `tests.csv` | instance_id, pair, test, outcomes per version, stable, differs, flags (V1–V3), marks, similar_developer_test, similarity | 5 | – |
 | `coverage.csv` | instance_id, pair, target, reached | 5 | – |
 | `pair_results.csv` | instance_id, pair, role, result, reason | 5 | – |
@@ -479,7 +492,7 @@ The prompt version is recorded with every run.
 | Agent limits per pair | 150 steps, $0.50, 1 hour |
 | Targets per pair | at most 10, at most 3 entry points per changed function |
 | Tests per target | 1 to 3 |
-| Generation runs per pair | 1 |
+| Generation runs per pair | 1 per run; the experiment is repeated in separate runs on the same tasks and settings |
 | Validation runs | 10 per version (base, Patch 1, Patch 2) |
 | Docker resources | 4 CPUs and 16 GB per container |
 | Decoding | the model's default settings, recorded as applied by the API |
@@ -490,7 +503,7 @@ The prompt version is recorded with every run.
 
 **Internal validity.**
 - *One generation run per pair.* LLM output varies between runs, so a single run may miss a difference that another
-  run would find; repeated runs are needed to estimate this variation.
+  run would find; repeated runs of the experiment on the same tasks and settings (Section 6) estimate this variation.
 - *Model dependence.* The detection rate of LLM-based differential testing depends on the model (Wang et al., 2026).
   The generator model is a setting of the module and is recorded with every run.
 - *Flakiness.* Ten runs per version may miss tests that fail only rarely; PatchDiff uses 20.

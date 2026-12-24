@@ -150,13 +150,8 @@ def pair_targets(cfg: Config, repo, instance: str, pair: dict, functions: list[d
 
 
 def benchmark_result(cfg: Config, instance: str, name: str) -> dict | None:
-    """A finished benchmark run: benchmark/<instance_id>/<patch>.json, or the patch's row of an older benchmark.json."""
-    path, legacy = cfg.out("benchmark", instance, f"{name}.json"), cfg.out("benchmark", instance, "benchmark.json")
-    if path.exists():
-        return json.loads(path.read_text())
-    if legacy.exists():
-        return next((r for r in json.loads(legacy.read_text()) if r["patch"] == name), None)
-    return None
+    path = cfg.out("benchmark", instance, f"{name}.json")
+    return json.loads(path.read_text()) if path.exists() else None
 
 
 def exclude_environment_failures(results: list[dict]) -> list[dict]:
@@ -172,7 +167,7 @@ def exclude_environment_failures(results: list[dict]) -> list[dict]:
     return out
 
 
-def run(cfg: Config, workers: int, force: bool = False) -> None:
+def run(cfg: Config, workers: int, force: bool = False) -> dict:
     """One job per container run: three benchmark runs and four developer-suite runs per task."""
     rows, all_pairs = cfg.rows(), pairs(cfg)
     functions = read_csv(cfg.out("changed_functions.csv"))
@@ -200,9 +195,10 @@ def run(cfg: Config, workers: int, force: bool = False) -> None:
                 jobs.append((instance, f"suite {name}", lambda i=instance, n=name: suite(i, n)))
             else:
                 skipped += 1
-    run_jobs("stage 3", jobs, workers, skipped, cfg.out("errors_stage3.txt"))
+    counts = run_jobs(cfg, "3", jobs, workers, skipped)
     every = read_csv(cfg.out("pairs.csv"))  # the summary covers every task, also after --only
-    summarize(cfg, Config.load_rows(cfg, {p["instance_id"] for p in every}), every, functions, static)
+    summarize(cfg, cfg.rows({p["instance_id"] for p in every}), every, functions, static)
+    return counts
 
 
 def summarize(cfg: Config, rows: dict, all_pairs: list[dict], functions: list[dict], static: dict) -> None:

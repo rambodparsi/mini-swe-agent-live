@@ -5,10 +5,12 @@ import tarfile
 from pathlib import Path
 
 import pytest
+import yaml
 
 MODULE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODULE))
-from patchdifftest.common import runner, task_runner  # noqa: E402
+from patchdifftest import runs  # noqa: E402
+from patchdifftest.common import MODULE, PATCHES, read_csv, runner, task_runner  # noqa: E402
 from patchdifftest.container.dt_validity import check  # noqa: E402
 from patchdifftest.marks import marks  # noqa: E402
 from patchdifftest.normalize import normalize  # noqa: E402
@@ -169,3 +171,52 @@ def test_tests_failing_under_gold_are_left_out_of_the_pass_check():
 def test_task_runner_skips_a_command_that_runs_no_tests():
     cmds = ["cat ./scripts/test.sh", "poetry run pytest -n auto -rA tests"]
     assert (task_runner(cmds), task_runner(["pytest -rA"])) == ("poetry run pytest", "pytest")
+
+
+def toy_config(tmp_path: Path) -> Path:
+    """A config of two tasks with a tiny dataset and prediction files, writing its runs under tmp_path/runs."""
+    rows = [dict(instance_id=i, repo="o/r", base_commit="abc", docker_image="img", patch="p", test_patch="t",
+                 rebuild_cmds=[], test_cmds=["pytest -rA"], FAIL_TO_PASS=["a"], PASS_TO_PASS=[]) for i in ("t1", "t2")]  # fmt: skip
+    (tmp_path / "data.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (tmp_path / "ids.txt").write_text("t2\nt1\n")
+    (tmp_path / "preds.json").write_text(json.dumps({"t1": {"model_patch": "x"}}))
+    raw = yaml.safe_load((MODULE / "config.yaml").read_text())
+    raw |= dict(dataset=str(tmp_path / "data.jsonl"), instances=str(tmp_path / "ids.txt"), output=str(tmp_path / "runs"),
+                samples_table=None, agents={n: dict(preds=str(tmp_path / "preds.json"), repair_context=True,
+                                                    drop_test_patch_files=True) for n in ("mini", "ami")})  # fmt: skip
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(raw))
+    return tmp_path / "config.yaml"
+
+
+def test_runs_are_numbered_per_sample_set_and_reuse_stage3_only_when_asked(tmp_path):
+    config = toy_config(tmp_path)
+    first = runs.new_run(config, reuse_baseline=None)
+    assert (first.name, first.parent.name) == ("run_1", "sample2_" + runs.digest(["t1", "t2"])[:6])
+    assert (first / "instances.txt").read_text().split() == ["t1", "t2"]
+    assert [r["instance_id"] for r in read_csv(first / "samples.csv")] == ["t1", "t2"]
+    for i in ("t1", "t2"):  # a finished stage 3
+        for p in PATCHES:
+            (first / "benchmark" / i).mkdir(parents=True, exist_ok=True)
+            (first / "benchmark" / i / f"{p}.json").write_text("{}")
+        for v in ("base", *PATCHES):
+            (first / "devsuite" / i / v).mkdir(parents=True)
+            (first / "devsuite" / i / v / "meta.json").write_text("{}")
+    (first / "roles.csv").write_text("instance_id\n")
+    second, third = runs.new_run(config, reuse_baseline=False), runs.new_run(config, reuse_baseline=True)
+    info = [json.loads((r / "run.json").read_text()) for r in (first, second, third)]
+    assert [i["run"] for i in info] == ["run_1", "run_2", "run_3"]
+    assert [i["stage3_reused_from"] for i in info] == [None, None, "run_1"]
+    assert (third / "roles.csv").exists() and not (second / "roles.csv").exists()
+    assert runs.open_run(config).output == third and runs.open_run(config, run="run_1").output == first
+    assert runs.run_names(first.parent) == ["run_1", "run_2", "run_3"]
+
+
+def test_stage_and_job_records(tmp_path):
+    cfg = runs.open_run(runs.new_run(toy_config(tmp_path)).parent.parent.parent / "config.yaml")
+    with runs.stage(cfg, "3") as info:
+        info["jobs"] = 2
+    for status in ("failed", "passed"):  # a rerun replaces the job's row
+        runs.record_job(cfg, dict(stage="3", instance_id="t1", item="benchmark gold", seconds=5, status=status))
+    stages = json.loads(cfg.out("run.json").read_text())["stages"]
+    assert (stages["3"][0]["jobs"], stages["3"][0]["status"]) == (2, "finished")
+    assert [r["status"] for r in read_csv(cfg.out("timing.csv"))] == ["passed"]

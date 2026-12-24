@@ -6,16 +6,20 @@ import json
 import re
 import shutil
 import time
+from pathlib import Path
 
 import yaml
 from jinja2 import StrictUndefined, Template
 
 from patchdifftest.box import DockerBox, setup_pair
 from patchdifftest.display import run_jobs
-from patchdifftest.common import (MODULE, Config, checkout, code_patch, pairs, patch_text, project_modules, read_csv,
+from patchdifftest.common import (MODULE, Config, checkout, code_patch, pairs, patch_text, project_modules,
                                   split_diff, task_runner, write_csv)  # fmt: skip
 
 WORK_FILES = ("analysis.md", "test_diff.py", "target_report.json")
+USAGE = ("api_calls", "prompt_tokens", "cached_tokens", "completion_tokens", "reasoning_tokens")
+RUNS = ["instance_id", "pair", "verdict", "exit_status", "steps", "cost", "seconds", *USAGE[1:], "prompt_version", "model",
+        "decoding"]  # fmt: skip
 
 
 def pair_inputs(cfg: Config, row: dict, pair: dict) -> dict:
@@ -54,6 +58,22 @@ def agent_config(cfg: Config) -> dict:
     return base
 
 
+def usage(trajectory: Path) -> dict:
+    """Tokens of an agent run, summed over the model's responses in its trajectory (prompt_tokens include the cached
+    ones)."""
+    total = dict.fromkeys(USAGE, 0)
+    messages = json.loads(trajectory.read_text())["messages"] if trajectory.exists() else []
+    for m in messages:
+        u = ((m.get("extra") or {}).get("response") or {}).get("usage") if m.get("role") == "assistant" else None
+        if u:
+            total["api_calls"] += 1
+            total["prompt_tokens"] += u.get("prompt_tokens") or 0
+            total["cached_tokens"] += (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+            total["completion_tokens"] += u.get("completion_tokens") or 0
+            total["reasoning_tokens"] += (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
+    return total
+
+
 def generate(cfg: Config, row: dict, pair: dict) -> dict:
     from minisweagent.agents.default import DefaultAgent
     from minisweagent.models import get_model
@@ -85,11 +105,12 @@ def generate(cfg: Config, row: dict, pair: dict) -> dict:
                else "unfinished")  # fmt: skip
     return dict(instance_id=instance, pair=pair["pair"], verdict=verdict, exit_status=info.get("exit_status", ""),
                 steps=agent.n_calls if agent else 0, cost=round(agent.cost, 4) if agent else 0.0,
-                seconds=round(time.time() - start), prompt_version=cfg.agent["prompt_version"], model=cfg.agent["model"],
+                seconds=round(time.time() - start), **usage(out / "trajectory.json"),
+                prompt_version=cfg.agent["prompt_version"], model=cfg.agent["model"],
                 decoding=json.dumps(cfg.agent["model_kwargs"]))  # fmt: skip
 
 
-def run(cfg: Config, workers: int, force: bool = False, prompts_only: bool = False) -> None:
+def run(cfg: Config, workers: int, force: bool = False, prompts_only: bool = False) -> dict:
     rows = cfg.rows()
     done = lambda p: cfg.out("generation", p["instance_id"], p["pair"], "result.json").exists()  # noqa: E731
     todo = [p for p in pairs(cfg) if force or not done(p)]
@@ -100,16 +121,16 @@ def run(cfg: Config, workers: int, force: bool = False, prompts_only: bool = Fal
             system, prompt = render(cfg, pair_inputs(cfg, rows[p["instance_id"]], p))
             (out / "prompt.txt").write_text(f"=== system ===\n{system}\n=== user ===\n{prompt}")
         print(f"stage 4: {len(todo)} prompts written")
-        return
+        return dict(prompts=len(todo))
 
     def one(p):
         result = generate(cfg, rows[p["instance_id"]], p)
         cfg.out("generation", p["instance_id"], p["pair"], "result.json").write_text(json.dumps(result, indent=2))
-        return result["verdict"]
+        return result["verdict"], {k: result[k] for k in (*USAGE, "cost")}
 
     jobs = [(p["instance_id"], p["pair"], lambda p=p: one(p)) for p in todo]
-    run_jobs("stage 4", jobs, workers, len(pairs(cfg)) - len(todo), cfg.out("errors_stage4.txt"))
+    counts = run_jobs(cfg, "4", jobs, workers, len(pairs(cfg)) - len(todo))
     results = [json.loads(f.read_text()) for f in sorted(cfg.out("generation").glob("*/*/result.json"))]
-    write_csv(cfg.out("runs.csv"), results, ["instance_id", "pair", "verdict", "exit_status", "steps", "cost", "seconds",
-                                             "prompt_version", "model", "decoding"])  # fmt: skip
+    write_csv(cfg.out("runs.csv"), results, RUNS)
     print(f"stage 4: {len(results)} runs, ${sum(r['cost'] for r in results):.2f} in all -> {cfg.out('runs.csv')}")
+    return counts
