@@ -1,0 +1,323 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. conans/client/graph/graph_error.py - GraphOptionsConflictError::__str__
+2. conan/cli/cli.py - Cli::run (reaches conan/cli/printers/graph.py - print_graph_basic)
+3. conan/api/subapi/graph.py - GraphAPI::load_graph_consumer (reaches conans/client/graph/graph_builder.py - DepsGraphBuilder::_expand_require)
+4. conan/cli/cli.py - Cli::exception_exit_error (reaches conans/client/graph/graph_error.py - GraphOptionsConflictError::__str__)
+</functions_to_test>
+
+<patch_1>
+diff --git a/conan/cli/printers/graph.py b/conan/cli/printers/graph.py
+index ddbd9532625..931848037df 100644
+--- a/conan/cli/printers/graph.py
++++ b/conan/cli/printers/graph.py
+@@ -91,6 +91,7 @@ def _format_resolved(title, reqs_to_print):
+                     output.info(f"        {src_ref}->{option}={conflict_value}", Color.BRIGHT_CYAN)
+         output.info("    It is recommended to define options values in profiles, not in recipes",
+                     Color.BRIGHT_CYAN)
++        output.warning("There are options conflicts in the dependency graph", warn_tag="risk")
+ 
+ 
+ def print_graph_packages(graph):
+</patch_1>
+
+<patch_2>
+diff --git a/conans/client/graph/graph_builder.py b/conans/client/graph/graph_builder.py
+index eb08479bb..529635376 100644
+--- a/conans/client/graph/graph_builder.py
++++ b/conans/client/graph/graph_builder.py
+@@ -8,7 +8,7 @@ from conans.client.graph.graph import DepsGraph, Node, CONTEXT_HOST, \
+     CONTEXT_BUILD, TransitiveRequirement, RECIPE_VIRTUAL, RECIPE_EDITABLE, RECIPE_CONSUMER
+ from conans.client.graph.graph import RECIPE_PLATFORM
+ from conans.client.graph.graph_error import GraphLoopError, GraphConflictError, GraphMissingError, \
+-    GraphRuntimeError, GraphError
++    GraphRuntimeError, GraphError, GraphOptionsConflictError
+ from conans.client.graph.profile_node_definer import initialize_conanfile_profile
+ from conans.client.graph.provides import check_graph_provides
+ from conan.errors import ConanException
+@@ -105,23 +105,27 @@ class DepsGraphBuilder(object):
+             # print("Closing a loop from ", node, "=>", prev_node)
+             # Keep previous "test" status only if current is also test
+             prev_node.test = prev_node.test and (node.test or require.test)
+-            self._save_options_conflicts(node, require, prev_node, graph)
++            profile = profile_build if prev_node.context == CONTEXT_BUILD else profile_host
++            self._save_options_conflicts(node, require, prev_node, graph, profile.options)
+             require.process_package_type(node, prev_node)
+             graph.add_edge(node, prev_node, require)
+             node.propagate_closing_loop(require, prev_node)
+ 
+-    def _save_options_conflicts(self, node, require, prev_node, graph):
+-        """ Store the discrepancies of options when closing a diamond, to later report
+-        them. This list is not exhaustive, only the diamond vertix, not other transitives
++    def _save_options_conflicts(self, node, require, prev_node, graph, profile_options):
++        """Reject conflicting options when closing a diamond instead of silently
++        reusing a dependency with a different configuration.
+         """
+         down_options = self._compute_down_options(node, require, prev_node.ref)
+         down_options = down_options._deps_package_options  # noqa
+         if not down_options:
+             return
+         down_pkg_options = _PackageOptions()
+-        for pattern, options in down_options.items():
+-            if ref_matches(prev_node.ref, pattern, is_consumer=False):
+-                down_pkg_options.update_options(options)
++        # Match the same precedence used when preparing a new node: profiles override
++        # recipe requests (except important options).
++        for defined_options in down_options, profile_options._deps_package_options:
++            for pattern, options in defined_options.items():
++                if ref_matches(prev_node.ref, pattern, is_consumer=False):
++                    down_pkg_options.update_options(options)
+         prev_options = {k: v for k, v in prev_node.conanfile.options.items()}
+         for k, v in down_pkg_options.items():
+             prev_value = prev_options.get(k)
+@@ -129,6 +133,7 @@ class DepsGraphBuilder(object):
+                 d = graph.options_conflicts.setdefault(str(prev_node.ref), {})
+                 conflicts = d.setdefault(k, {"value": prev_value}).setdefault("conflicts", [])
+                 conflicts.append((node.ref, v))
++                raise GraphOptionsConflictError(node, prev_node, k, prev_value, v)
+ 
+     @staticmethod
+     def _conflicting_version(require, node,
+diff --git a/conans/client/graph/graph_error.py b/conans/client/graph/graph_error.py
+index d04373ae1..bbd628865 100644
+--- a/conans/client/graph/graph_error.py
++++ b/conans/client/graph/graph_error.py
+@@ -36,6 +36,28 @@ class GraphConflictError(GraphError):
+                f"and open 'graph.html' to inspect the conflict graphically."
+ 
+ 
++class GraphOptionsConflictError(GraphError):
++
++    def __init__(self, node, prev_node, option, value, requested_value):
++        self.node = node
++        self.prev_node = prev_node
++        self.option = option
++        self.value = value
++        self.requested_value = requested_value
++
++    def serialize(self):
++        return {"type": "options_conflict",
++                "src_id": self.node.id, "src_ref": str(self.node.ref),
++                "dst_id": self.prev_node.id, "dst_ref": str(self.prev_node.ref),
++                "option": self.option, "value": self.value,
++                "requested_value": self.requested_value}
++
++    def __str__(self):
++        return (f"Option conflict: {self.prev_node.ref}:{self.option}={self.value}, "
++                f"but {self.node.ref} requires {self.option}={self.requested_value}. "
++                "Define consistent dependency options in the recipes or profile.")
++
++
+ class GraphLoopError(GraphError):
+ 
+     def __init__(self, node, require, ancestor):
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. conans/client/graph/graph_error.py - GraphOptionsConflictError::__str__
+
+Example test (test/integration/options/options_test.py - TestOptionsPriorities::test_lib1_priority):
+```python
+    def test_lib1_priority(self, _client):
+        c = _client
+        c.save({"app/conanfile.py": self._app("lib1", "lib2", "not_configure")})
+        # This order works, because lib1 is expanded first, it takes foobar=False
+        c.run("install app")
+        assert "conanfile.py: LIB1 FOOBAR: False" in c.out
+        assert "conanfile.py: LIB2 LOGIC: False" in c.out
+        c.run("install app -o lib1*:foobar=True")
+        assert "conanfile.py: LIB1 FOOBAR: True" in c.out
+        assert "conanfile.py: LIB2 LOGIC: False" in c.out
+        c.run("install app -o lib2*:logic_for_foobar=True")
+        assert "conanfile.py: LIB1 FOOBAR: False" in c.out
+        assert "conanfile.py: LIB2 LOGIC: True" in c.out
+```
+
+Call trace with Patch 2 applied:
+```
+File test/integration/options/options_test.py, line 321, in TestOptionsPriorities::test_lib1_priority
+    c.run("install app -o lib2*:logic_for_foobar=True")
+File conan/test/utils/tools.py, line 606, in TestClient::run
+    return self._run_cli(command_line, assert_error=assert_error)
+File conan/test/utils/tools.py, line 571, in TestClient::_run_cli
+    trace = traceback.format_exc()
+File conans/client/graph/graph_error.py, line 55, in GraphOptionsConflictError::__str__
+```
+
+## 2. conan/cli/cli.py - Cli::run
+
+Example test (test/integration/metadata/test_metadata_collect.py - test_custom_command_collect_no_metadata):
+```python
+def test_custom_command_collect_no_metadata():
+    c = TestClient(default_server_user=True)
+    command_file_path = os.path.join(c.cache_folder, 'extensions',
+                                     'commands', 'metadata', 'cmd_collect.py')
+    save(command_file_path, collect)
+    c.save({"dep/conanfile.py": GenConanfile("dep", "0.1"),
+            "pkg/conanfile.py": GenConanfile("pkg", "0.1").with_requires("dep/0.1")})
+    c.run("create dep")
+    c.run("create pkg")
+    c.run("metadata:collect --requires=pkg/0.1 --metadata=* --metadata-remote=default")
+    # It does nothing, but it doesn't crash
+
+    c.run("upload * -r=default -c")
+    c.run("metadata:collect --requires=pkg/0.1 --metadata=* --metadata-remote=default")
+    # It does nothing, but it doesn't crash
+
+    c.run("editable add dep")
+    c.run("metadata:collect --requires=pkg/0.1 --metadata=* --metadata-remote=default")
+```
+
+Call trace with Patch 1 applied:
+```
+File test/integration/metadata/test_metadata_collect.py, line 130, in test_custom_command_collect_no_metadata
+    c.run("metadata:collect --requires=pkg/0.1 --metadata=* --metadata-remote=default")
+File conan/test/utils/tools.py, line 606, in TestClient::run
+    return self._run_cli(command_line, assert_error=assert_error)
+File conan/test/utils/tools.py, line 569, in TestClient::_run_cli
+    command.run(args)
+File conan/cli/cli.py, line 192, in Cli::run
+    command.run(self._conan_api, args[0][1:])
+File conan/cli/command.py, line 172, in ConanCommand::run
+    info = self._method(conan_api, parser, *args)
+File conan/cli/printers/graph.py, line 7, in print_graph_basic
+```
+
+Call trace with Patch 2 applied:
+```
+File test/integration/options/options_test.py, line 321, in TestOptionsPriorities::test_lib1_priority
+    c.run("install app -o lib2*:logic_for_foobar=True")
+File conan/test/utils/tools.py, line 606, in TestClient::run
+    return self._run_cli(command_line, assert_error=assert_error)
+File conan/test/utils/tools.py, line 569, in TestClient::_run_cli
+    command.run(args)
+File conan/cli/cli.py, line 198, in Cli::run
+    self._conan2_migrate_recipe_msg(e)
+File conan/cli/cli.py, line 203, in Cli::_conan2_migrate_recipe_msg
+    message = str(exception)
+File conans/client/graph/graph_error.py, line 55, in GraphOptionsConflictError::__str__
+```
+
+## 3. conan/api/subapi/graph.py - GraphAPI::load_graph_consumer
+
+Example test (test/integration/graph/core/graph_manager_test.py - TestLinear::test_build_script_requirement):
+```python
+    def test_build_script_requirement(self):
+        # app -> libb0.1 -br-> liba0.1 (build-scripts)
+        self.recipe_conanfile("liba/0.1", GenConanfile().with_package_type("build-scripts"))
+        self.recipe_conanfile("libb/0.1", GenConanfile().with_tool_requirement("liba/0.1"))
+        consumer = self.recipe_consumer("app/0.1", ["libb/0.1"])
+
+        deps_graph = self.build_consumer(consumer)
+
+        self.assertEqual(3, len(deps_graph.nodes))
+        app = deps_graph.root
+        libb = app.dependencies[0].dst
+        liba = libb.dependencies[0].dst
+
+        # node, headers, lib, build, run
+        _check_transitive(app, [(libb, True, True, False, False)])
+        _check_transitive(libb, [(liba, False, False, True, True)])
+```
+
+Call trace with Patch 2 applied:
+```
+File test/integration/graph/core/graph_manager_test.py, line 341, in TestLinear::test_build_script_requirement
+    deps_graph = self.build_consumer(consumer)
+File test/integration/graph/core/graph_manager_base.py, line 130, in GraphManagerTest::build_consumer
+    deps_graph = conan_api.graph.load_graph_consumer(path, None, None, None, None,
+File conan/api/subapi/graph.py, line 148, in GraphAPI::load_graph_consumer
+    deps_graph = self.load_graph(root_node, profile_host=profile_host,
+File conan/api/subapi/graph.py, line 180, in GraphAPI::load_graph
+    deps_graph = builder.load_graph(root_node, profile_host, profile_build, lockfile)
+File conans/client/graph/graph_builder.py, line 55, in DepsGraphBuilder::load_graph
+    new_node = self._expand_require(require, node, dep_graph, profile_host,
+File conans/client/graph/graph_builder.py, line 71, in DepsGraphBuilder::_expand_require
+```
+
+## 4. conan/cli/cli.py - Cli::exception_exit_error
+
+Example test (test/integration/options/options_test.py - TestOptionsPriorities::test_lib1_priority):
+```python
+    def test_lib1_priority(self, _client):
+        c = _client
+        c.save({"app/conanfile.py": self._app("lib1", "lib2", "not_configure")})
+        # This order works, because lib1 is expanded first, it takes foobar=False
+        c.run("install app")
+        assert "conanfile.py: LIB1 FOOBAR: False" in c.out
+        assert "conanfile.py: LIB2 LOGIC: False" in c.out
+        c.run("install app -o lib1*:foobar=True")
+        assert "conanfile.py: LIB1 FOOBAR: True" in c.out
+        assert "conanfile.py: LIB2 LOGIC: False" in c.out
+        c.run("install app -o lib2*:logic_for_foobar=True")
+        assert "conanfile.py: LIB1 FOOBAR: False" in c.out
+        assert "conanfile.py: LIB2 LOGIC: True" in c.out
+```
+
+Call trace with Patch 2 applied:
+```
+File test/integration/options/options_test.py, line 321, in TestOptionsPriorities::test_lib1_priority
+    c.run("install app -o lib2*:logic_for_foobar=True")
+File conan/test/utils/tools.py, line 606, in TestClient::run
+    return self._run_cli(command_line, assert_error=assert_error)
+File conan/test/utils/tools.py, line 572, in TestClient::_run_cli
+    error = command.exception_exit_error(e)
+File conan/cli/cli.py, line 225, in Cli::exception_exit_error
+    output.error(exception, error_type="exception")
+File conan/api/output.py, line 281, in ConanOutput::error
+    self._write_message("ERROR: {}".format(msg), Color.RED)
+File conans/client/graph/graph_error.py, line 55, in GraphOptionsConflictError::__str__
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("conan.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as test/integration/lockfile/test_difftest.py (so the repository's conftest files apply), runs it with `pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

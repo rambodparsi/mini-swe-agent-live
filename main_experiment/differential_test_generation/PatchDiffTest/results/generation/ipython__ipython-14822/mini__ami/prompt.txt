@@ -1,0 +1,186 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. IPython/core/inputtransformer2.py - leading_indent
+2. IPython/core/inputtransformer2.py - TransformerManager::check_complete (reaches IPython/core/inputtransformer2.py - leading_indent)
+3. IPython/core/inputtransformer2.py - TransformerManager::transform_cell (reaches IPython/core/inputtransformer2.py - leading_indent)
+</functions_to_test>
+
+<patch_1>
+diff --git a/IPython/core/inputtransformer2.py b/IPython/core/inputtransformer2.py
+index e2157d636..7ecdfadbb 100644
+--- a/IPython/core/inputtransformer2.py
++++ b/IPython/core/inputtransformer2.py
+@@ -38,13 +38,17 @@ def leading_empty_lines(lines):
+ def leading_indent(lines):
+     """Remove leading indentation.
+ 
+-    If the first line starts with a spaces or tabs, the same whitespace will be
+-    removed from each following line in the cell.
++    If the first line of code starts with spaces or tabs, the same whitespace
++    will be removed from each line in the cell. Leading blank lines and comments
++    are ignored when determining the indentation.
+     """
+-    if not lines:
++    for line in lines:
++        if line.strip() and not line.lstrip().startswith("#"):
++            break
++    else:
+         return lines
+-    m = _indent_re.match(lines[0])
+-    if not m or lines[0].strip().startswith("#"):
++    m = _indent_re.match(line)
++    if not m:
+         return lines
+     space = m.group(0)
+     n = len(space)
+</patch_1>
+
+<patch_2>
+diff --git a/IPython/core/inputtransformer2.py b/IPython/core/inputtransformer2.py
+index e2157d636..a44466173 100644
+--- a/IPython/core/inputtransformer2.py
++++ b/IPython/core/inputtransformer2.py
+@@ -43,11 +43,20 @@ def leading_indent(lines):
+     """
+     if not lines:
+         return lines
+-    m = _indent_re.match(lines[0])
+-    if not m or lines[0].strip().startswith("#"):
++    # Find the minimum indent across all non-empty lines
++    spaces = []
++    for l in lines:
++        if l and not l.isspace():
++            m = _indent_re.match(l)
++            if not m:
++                return lines
++            spaces.append(m.group(0))
++    if not spaces:
+         return lines
+-    space = m.group(0)
++    space = min(spaces, key=len)
+     n = len(space)
++    if n == 0:
++        return lines
+     return [l[n:] if l.startswith(space) else l
+             for l in lines]
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. IPython/core/inputtransformer2.py - leading_indent
+
+Example test (tests/test_inputtransformer2_line.py - test_leading_indent):
+```python
+def test_leading_indent():
+    for sample, expected in [INDENT_SPACES, INDENT_TABS]:
+        assert ipt2.leading_indent(
+            sample.splitlines(keepends=True)
+        ) == expected.splitlines(keepends=True)
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File tests/test_inputtransformer2_line.py, line 187, in test_leading_indent
+    assert ipt2.leading_indent(
+File IPython/core/inputtransformer2.py, line 38, in leading_indent
+```
+
+## 2. IPython/core/inputtransformer2.py - TransformerManager::check_complete
+
+Example test (tests/test_inputtransformer2.py - test_check_complete_param):
+```python
+@pytest.mark.parametrize("code, expected, number", examples)
+def test_check_complete_param(code, expected, number):
+    cc = ipt2.TransformerManager().check_complete
+    assert cc(code) == (expected, number)
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File tests/test_inputtransformer2.py, line 333, in test_check_complete_param
+    assert cc(code) == (expected, number)
+File IPython/core/inputtransformer2.py, line 705, in TransformerManager::check_complete
+    lines = transform(lines)
+File IPython/core/inputtransformer2.py, line 38, in leading_indent
+```
+
+## 3. IPython/core/inputtransformer2.py - TransformerManager::transform_cell
+
+Example test (IPython/testing/plugin/ipdoctest.py - DocTestFinder::_get_test):
+```python
+    def _get_test(self, obj, name, module, globs, source_lines):
+        test = super()._get_test(obj, name, module, globs, source_lines)
+
+        if bool(getattr(obj, "__skip_doctest__", False)) and test is not None:
+            for example in test.examples:
+                example.options[doctest.SKIP] = True
+
+        return test
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File IPython/testing/plugin/ipdoctest.py, line 42, in DocTestFinder::_get_test
+    test = super()._get_test(obj, name, module, globs, source_lines)
+File IPython/testing/plugin/ipdoctest.py, line 183, in IPDocTestParser::parse
+    self._parse_example(m, name, lineno,ip2py)
+File IPython/testing/plugin/ipdoctest.py, line 239, in IPDocTestParser::_parse_example
+    source = self.ip2py(source)
+File IPython/testing/plugin/ipdoctest.py, line 129, in IPDocTestParser::ip2py
+    block = _ip.input_transformer_manager.transform_cell(source)
+File IPython/core/inputtransformer2.py, line 651, in TransformerManager::transform_cell
+    lines = transform(lines)
+File IPython/core/inputtransformer2.py, line 38, in leading_indent
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("IPython.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/test_difftest.py (so the repository's conftest files apply), runs it with `pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

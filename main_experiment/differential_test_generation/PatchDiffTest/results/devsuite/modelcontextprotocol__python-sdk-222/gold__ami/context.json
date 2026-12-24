@@ -1,41 +1,70 @@
 {
-  "test_dir": "tests",
+  "test_dir": "tests/server/fastmcp",
   "targets": [
     {
       "rank": 1,
       "file": "src/mcp/server/fastmcp/server.py",
-      "function": "FastMCP::read_resource",
-      "reaches": "src/mcp/server/fastmcp/server.py - FastMCP::read_resource",
-      "example": null,
+      "function": "Context::read_resource",
+      "reaches": "src/mcp/server/fastmcp/server.py - Context::read_resource",
+      "example": {
+        "file": "tests/server/fastmcp/test_server.py",
+        "function": "tool_with_resource",
+        "code": ""
+      },
       "trace_1": null,
-      "trace_2": null
+      "trace_2": "File tests/server/fastmcp/test_server.py, line 584, in tool_with_resource\n    r = await ctx.read_resource(\"test://data\")\nFile src/mcp/server/fastmcp/server.py, line 652, in Context::read_resource\n"
     },
     {
       "rank": 2,
       "file": "src/mcp/server/fastmcp/server.py",
-      "function": "Context::read_resource",
-      "reaches": "src/mcp/server/fastmcp/server.py - Context::read_resource",
-      "example": null,
+      "function": "FastMCP::read_resource",
+      "reaches": "src/mcp/server/fastmcp/server.py - FastMCP::read_resource",
+      "example": {
+        "file": "tests/issues/test_141_resource_templates.py",
+        "function": "test_resource_template_edge_cases",
+        "code": "@pytest.mark.anyio\nasync def test_resource_template_edge_cases():\n    \"\"\"Test server-side resource template validation\"\"\"\n    mcp = FastMCP(\"Demo\")\n\n    # Test case 1: Template with multiple parameters\n    @mcp.resource(\"resource://users/{user_id}/posts/{post_id}\")\n    def get_user_post(user_id: str, post_id: str) -> str:\n        return f\"Post {post_id} by user {user_id}\"\n\n    # Test case 2: Template with optional parameter (should fail)\n    with pytest.raises(ValueError, match=\"Mismatch between URI parameters\"):\n\n        @mcp.resource(\"resource://users/{user_id}/profile\")\n        def get_user_profile(user_id: str, optional_param: str | None = None) -> str:\n            return f\"Profile for user {user_id}\"\n\n    # Test case 3: Template with mismatched parameters\n    with pytest.raises(ValueError, match=\"Mismatch between URI parameters\"):\n\n        @mcp.resource(\"resource://users/{user_id}/profile\")\n        def get_user_profile_mismatch(different_param: str) -> str:\n            return f\"Profile for user {different_param}\"\n\n    # Test case 4: Template with extra function parameters\n    with pytest.raises(ValueError, match=\"Mismatch between URI parameters\"):\n\n        @mcp.resource(\"resource://users/{user_id}/profile\")\n        def get_user_profile_extra(user_id: str, extra_param: str) -> str:\n            return f\"Profile for user {user_id}\"\n\n    # Test case 5: Template with missing function parameters\n    with pytest.raises(ValueError, match=\"Mismatch between URI parameters\"):\n\n        @mcp.resource(\"resource://users/{user_id}/profile/{section}\")\n        def get_user_profile_missing(user_id: str) -> str:\n            return f\"Profile for user {user_id}\"\n\n    # Verify valid template works\n    result = await mcp.read_resource(\"resource://users/123/posts/456\")\n    assert result.content == \"Post 456 by user 123\"\n    assert result.mime_type == \"text/plain\"\n\n    # Verify invalid parameters raise error\n    with pytest.raises(ValueError, match=\"Unknown resource\"):\n        await mcp.read_resource(\"resource://users/123/posts\")  # Missing post_id\n\n    with pytest.raises(ValueError, match=\"Unknown resource\"):\n        await mcp.read_resource(\n            \"resource://users/123/posts/456/extra\"\n        )  # Extra path component"
+      },
       "trace_1": null,
-      "trace_2": null
+      "trace_2": "File tests/issues/test_141_resource_templates.py, line 53, in test_resource_template_edge_cases\n    result = await mcp.read_resource(\"resource://users/123/posts/456\")\nFile src/mcp/server/fastmcp/server.py, line 239, in FastMCP::read_resource\n"
     },
     {
       "rank": 3,
       "file": "src/mcp/server/lowlevel/server.py",
-      "function": "Server::read_resource",
-      "reaches": "src/mcp/server/lowlevel/server.py - Server::read_resource",
-      "example": null,
+      "function": "Server::call_tool",
+      "reaches": "src/mcp/server/lowlevel/server.py - Server::call_tool",
+      "example": {
+        "file": "tests/issues/test_88_random_error.py",
+        "function": "test_notification_validation_error",
+        "code": "@pytest.mark.anyio\nasync def test_notification_validation_error(tmp_path: Path):\n    \"\"\"Test that timeouts are handled gracefully and don't break the server.\n\n    This test verifies that when a client request times out:\n    1. The server task stays alive\n    2. The server can still handle new requests\n    3. The client can make new requests\n    4. No resources are leaked\n    \"\"\"\n\n    server = Server(name=\"test\")\n    request_count = 0\n    slow_request_started = anyio.Event()\n    slow_request_complete = anyio.Event()\n\n    @server.call_tool()\n    async def slow_tool(\n        name: str, arg\n    ) -> Sequence[TextContent | ImageContent | EmbeddedResource]:\n        nonlocal request_count\n        request_count += 1\n\n        if name == \"slow\":\n            # Signal that slow request has started\n            slow_request_started.set()\n            # Long enough to ensure timeout\n            await anyio.sleep(0.2)\n            # Signal completion\n            slow_request_complete.set()\n            return [TextContent(type=\"text\", text=f\"slow {request_count}\")]\n        elif name == \"fast\":\n            # Fast enough to complete before timeout\n            await anyio.sleep(0.01)\n            return [TextContent(type=\"text\", text=f\"fast {request_count}\")]\n        return [TextContent(type=\"text\", text=f\"unknown {request_count}\")]\n\n    async def server_handler(read_stream, write_stream):\n        await server.run(\n            read_stream,\n            write_stream,\n            server.create_initialization_options(),\n            raise_exceptions=True,\n        )\n\n    async def client(read_stream, write_stream):\n        # Use a timeout that's:\n        # - Long enough for fast operations (>10ms)\n        # - Short enough for slow operations (<200ms)\n        # - Not too short to avoid flakiness\n        async with ClientSession(\n            read_stream, write_stream, read_timeout_seconds=timedelta(milliseconds=50)\n        ) as session:\n            await session.initialize()\n\n            # First call should work (fast operation)\n            result = await session.call_tool(\"fast\")\n            assert result.content == [TextContent(type=\"text\", text=\"fast 1\")]\n            assert not slow_request_complete.is_set()\n\n    ..."
+      },
       "trace_1": null,
-      "trace_2": null
+      "trace_2": "File tests/issues/test_88_random_error.py, line 36, in test_notification_validation_error\n    @server.call_tool()\nFile src/mcp/server/lowlevel/server.py, line 396, in Server::call_tool\n"
     },
     {
       "rank": 4,
       "file": "src/mcp/server/lowlevel/server.py",
-      "function": "Server::call_tool",
-      "reaches": "src/mcp/server/lowlevel/server.py - Server::call_tool",
-      "example": null,
+      "function": "Server::read_resource",
+      "reaches": "src/mcp/server/lowlevel/server.py - Server::read_resource",
+      "example": {
+        "file": "tests/issues/test_152_resource_mime_type.py",
+        "function": "test_lowlevel_resource_mime_type",
+        "code": "async def test_lowlevel_resource_mime_type():\n    \"\"\"Test that mime_type parameter is respected for resources.\"\"\"\n    server = Server(\"test\")\n\n    # Create a small test image as bytes\n    image_bytes = b\"fake_image_data\"\n    base64_string = base64.b64encode(image_bytes).decode(\"utf-8\")\n\n    # Create test resources with specific mime types\n    test_resources = [\n        types.Resource(\n            uri=AnyUrl(\"test://image\"), name=\"test image\", mimeType=\"image/png\"\n        ),\n        types.Resource(\n            uri=AnyUrl(\"test://image_bytes\"),\n            name=\"test image bytes\",\n            mimeType=\"image/png\",\n        ),\n    ]\n\n    @server.list_resources()\n    async def handle_list_resources():\n        return test_resources\n\n    @server.read_resource()\n    async def handle_read_resource(uri: AnyUrl):\n        if str(uri) == \"test://image\":\n            return ReadResourceContents(content=base64_string, mime_type=\"image/png\")\n        elif str(uri) == \"test://image_bytes\":\n            return ReadResourceContents(\n                content=bytes(image_bytes), mime_type=\"image/png\"\n            )\n        raise Exception(f\"Resource not found: {uri}\")\n\n    # Test that resources are listed with correct mime type\n    async with client_session(server) as client:\n        # List resources and verify mime types\n        resources = await client.list_resources()\n        assert resources.resources is not None\n\n        mapping = {str(r.uri): r for r in resources.resources}\n\n        # Find our resources\n        string_resource = mapping[\"test://image\"]\n        bytes_resource = mapping[\"test://image_bytes\"]\n\n        # Verify mime types\n        assert (\n            string_resource.mimeType == \"image/png\"\n        ), \"String resource mime type not respected\"\n        assert (\n            bytes_resource.mimeType == \"image/png\"\n        ), \"Bytes resource mime type not respected\"\n\n        # Also verify the content can be read correctly\n        string_result = await client.read_resource(AnyUrl(\"test://image\"))\n        assert len(string_result.contents) == 1\n        assert (\n            getattr(string_result.contents[0], \"text\") == base64_string\n        ), \"Base64 string mismatch\"\n    ..."
+      },
       "trace_1": null,
-      "trace_2": null
+      "trace_2": "File tests/issues/test_152_resource_mime_type.py, line 99, in test_lowlevel_resource_mime_type\n    @server.read_resource()\nFile src/mcp/server/lowlevel/server.py, line 280, in Server::read_resource\n"
+    },
+    {
+      "rank": 5,
+      "file": "src/mcp/server/fastmcp/server.py",
+      "function": "FastMCP::__init__",
+      "reaches": "src/mcp/server/lowlevel/server.py - Server::call_tool",
+      "example": {
+        "file": "tests/client/test_list_roots_callback.py",
+        "function": "test_list_roots_callback",
+        "code": "@pytest.mark.anyio\nasync def test_list_roots_callback():\n    from mcp.server.fastmcp import FastMCP\n\n    server = FastMCP(\"test\")\n\n    callback_return = ListRootsResult(\n        roots=[\n            Root(\n                uri=FileUrl(\"file://users/fake/test\"),\n                name=\"Test Root 1\",\n            ),\n            Root(\n                uri=FileUrl(\"file://users/fake/test/2\"),\n                name=\"Test Root 2\",\n            ),\n        ]\n    )\n\n    async def list_roots_callback(\n        context: RequestContext[ClientSession, None],\n    ) -> ListRootsResult:\n        return callback_return\n\n    @server.tool(\"test_list_roots\")\n    async def test_list_roots(context: Context, message: str):\n        roots = await context.session.list_roots()\n        assert roots == callback_return\n        return True\n\n    # Test with list_roots callback\n    async with create_session(\n        server._mcp_server, list_roots_callback=list_roots_callback\n    ) as client_session:\n        # Make a request to trigger sampling callback\n        result = await client_session.call_tool(\n            \"test_list_roots\", {\"message\": \"test message\"}\n        )\n        assert result.isError is False\n        assert isinstance(result.content[0], TextContent)\n        assert result.content[0].text == \"true\"\n\n    # Test without list_roots callback\n    async with create_session(server._mcp_server) as client_session:\n        # Make a request to trigger sampling callback\n        result = await client_session.call_tool(\n            \"test_list_roots\", {\"message\": \"test message\"}\n        )\n        assert result.isError is True\n        assert isinstance(result.content[0], TextContent)\n        assert (\n            result.content[0].text\n            == \"Error executing tool test_list_roots: List roots not supported\"\n        )"
+      },
+      "trace_1": null,
+      "trace_2": "File tests/client/test_list_roots_callback.py, line 21, in test_list_roots_callback\n    server = FastMCP(\"test\")\nFile src/mcp/server/fastmcp/server.py, line 144, in FastMCP::__init__\n    self._setup_handlers()\nFile src/mcp/server/fastmcp/server.py, line 175, in FastMCP::_setup_handlers\n    self._mcp_server.call_tool()(self.call_tool)\nFile src/mcp/server/lowlevel/server.py, line 396, in Server::call_tool\n"
     }
   ]
 }

@@ -1,0 +1,256 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. datamodel_code_generator/parser/base.py - Parser::parse (reaches datamodel_code_generator/parser/base.py - Parser::__set_default_enum_member)
+2. datamodel_code_generator/__init__.py - generate (reaches datamodel_code_generator/parser/base.py - Parser::__set_default_enum_member)
+3. datamodel_code_generator/__main__.py - main (reaches datamodel_code_generator/parser/base.py - Parser::__set_default_enum_member)
+</functions_to_test>
+
+<patch_1>
+diff --git a/datamodel_code_generator/model/enum.py b/datamodel_code_generator/model/enum.py
+index c3275a140..541c64de5 100644
+--- a/datamodel_code_generator/model/enum.py
++++ b/datamodel_code_generator/model/enum.py
+@@ -82,10 +82,22 @@ def get_member(self, field: DataModelFieldBase) -> Member:
+ 
+     def find_member(self, value: Any) -> Optional[Member]:
+         repr_value = repr(value)
+-        for field in self.fields:  # pragma: no cover
+-            if field.default == repr_value:
++        # Remove surrounding quotes from the string representation
++        str_value = str(value).strip('\'"')
++
++        for field in self.fields:
++            # Remove surrounding quotes from field default value
++            field_default = field.default.strip('\'"')
++
++            # Compare values after removing quotes
++            if field_default == str_value:
+                 return self.get_member(field)
+-        return None  # pragma: no cover
++
++            # Keep original comparison for backwards compatibility
++            if field.default == repr_value:  # pragma: no cover
++                return self.get_member(field)
++
++        return None
+ 
+     @property
+     def imports(self) -> Tuple[Import, ...]:
+</patch_1>
+
+<patch_2>
+diff --git a/datamodel_code_generator/model/enum.py b/datamodel_code_generator/model/enum.py
+index c3275a14..d2a700af 100644
+--- a/datamodel_code_generator/model/enum.py
++++ b/datamodel_code_generator/model/enum.py
+@@ -81,7 +81,7 @@ class Enum(DataModel):
+         return Member(self, field)
+ 
+     def find_member(self, value: Any) -> Optional[Member]:
+-        repr_value = repr(value)
++        repr_value = repr(value) if isinstance(value, str) else value
+         for field in self.fields:  # pragma: no cover
+             if field.default == repr_value:
+                 return self.get_member(field)
+diff --git a/datamodel_code_generator/parser/base.py b/datamodel_code_generator/parser/base.py
+index 874b64c0..816c1b85 100644
+--- a/datamodel_code_generator/parser/base.py
++++ b/datamodel_code_generator/parser/base.py
+@@ -1138,7 +1138,7 @@ class Parser(ABC):
+             return None
+         for model in models:
+             for model_field in model.fields:
+-                if not model_field.default:
++                if model_field.default is None:
+                     continue
+                 for data_type in model_field.data_type.all_data_types:
+                     if data_type.reference and isinstance(
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. datamodel_code_generator/parser/base.py - Parser::parse
+
+Example test (tests/parser/test_openapi.py - test_openapi_parser_parse_alias):
+```python
+def test_openapi_parser_parse_alias():
+    parser = OpenAPIParser(
+        Path(DATA_PATH / 'alias.yaml'),
+    )
+    if platform.system() == 'Windows':
+        delimiter = '\\'
+    else:
+        delimiter = '/'
+    results = {delimiter.join(p): r for p, r in parser.parse().items()}
+    openapi_parser_parse_alias_dir = (
+        EXPECTED_OPEN_API_PATH / 'openapi_parser_parse_alias'
+    )
+    for path in openapi_parser_parse_alias_dir.rglob('*.py'):
+        key = str(path.relative_to(openapi_parser_parse_alias_dir))
+        assert results.pop(key).body == path.read_text()
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/parser/test_openapi.py, line 461, in test_openapi_parser_parse_alias
+    results = {delimiter.join(p): r for p, r in parser.parse().items()}
+File datamodel_code_generator/parser/base.py, line 1418, in Parser::parse
+    self.__set_default_enum_member(models)
+File datamodel_code_generator/parser/base.py, line 1133, in Parser::__set_default_enum_member
+```
+
+## 2. datamodel_code_generator/__init__.py - generate
+
+Example test (tests/main/test_main_general.py - test_direct_input_dict):
+```python
+@freeze_time('2024-12-14')
+def test_direct_input_dict():
+    with TemporaryDirectory() as output_dir:
+        output_file = Path(output_dir) / 'output.py'
+        generate(
+            {'foo': 1, 'bar': {'baz': 2}},
+            input_file_type=InputFileType.Dict,
+            input_filename=None,
+            output=output_file,
+            output_model_type=DataModelType.PydanticV2BaseModel,
+            snake_case_field=True,
+        )
+        assert (
+            output_file.read_text()
+            == (EXPECTED_MAIN_PATH / 'direct_input_dict.py').read_text()
+        )
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/main/test_main_general.py, line 98, in test_direct_input_dict
+    generate(
+File datamodel_code_generator/__init__.py, line 507, in generate
+    results = parser.parse()
+File datamodel_code_generator/parser/base.py, line 1418, in Parser::parse
+    self.__set_default_enum_member(models)
+File datamodel_code_generator/parser/base.py, line 1133, in Parser::__set_default_enum_member
+```
+
+## 3. datamodel_code_generator/__main__.py - main
+
+Example test (tests/main/jsonschema/test_main_jsonschema.py - test_main_root_id_jsonschema_with_remote_file):
+```python
+@freeze_time('2019-07-26')
+def test_main_root_id_jsonschema_with_remote_file(mocker):
+    root_id_response = mocker.Mock()
+    root_id_response.text = 'dummy'
+    person_response = mocker.Mock()
+    person_response.text = (JSON_SCHEMA_DATA_PATH / 'person.json').read_text()
+    httpx_get_mock = mocker.patch('httpx.get', side_effect=[person_response])
+    with TemporaryDirectory() as output_dir:
+        input_file = Path(output_dir, 'root_id.json')
+        shutil.copy(JSON_SCHEMA_DATA_PATH / 'root_id.json', input_file)
+        output_file: Path = Path(output_dir) / 'output.py'
+        return_code: Exit = main(
+            [
+                '--input',
+                str(input_file),
+                '--output',
+                str(output_file),
+                '--input-file-type',
+                'jsonschema',
+            ]
+        )
+        assert return_code == Exit.OK
+        assert (
+            output_file.read_text()
+            == (EXPECTED_JSON_SCHEMA_PATH / 'root_id.py').read_text()
+        )
+        httpx_get_mock.assert_has_calls(
+            [
+                call(
+                    'https://example.com/person.json',
+                    headers=None,
+                    verify=True,
+                    follow_redirects=True,
+                    params=None,
+                ),
+            ]
+        )
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/main/jsonschema/test_main_jsonschema.py, line 2629, in test_main_jsonschema_modular_default_enum_member
+    main(
+File datamodel_code_generator/__main__.py, line 494, in main
+    generate(
+File datamodel_code_generator/__init__.py, line 507, in generate
+    results = parser.parse()
+File datamodel_code_generator/parser/base.py, line 1418, in Parser::parse
+    self.__set_default_enum_member(models)
+File datamodel_code_generator/parser/base.py, line 1157, in Parser::__set_default_enum_member
+    enum_member = data_type.reference.source.find_member(
+File datamodel_code_generator/model/enum.py, line 83, in Enum::find_member
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/main/jsonschema/test_main_jsonschema.py, line 558, in test_main_root_id_jsonschema_with_remote_file
+    return_code: Exit = main(
+File datamodel_code_generator/__main__.py, line 494, in main
+    generate(
+File datamodel_code_generator/__init__.py, line 507, in generate
+    results = parser.parse()
+File datamodel_code_generator/parser/base.py, line 1418, in Parser::parse
+    self.__set_default_enum_member(models)
+File datamodel_code_generator/parser/base.py, line 1133, in Parser::__set_default_enum_member
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("datamodel_code_generator.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/main/jsonschema/test_difftest.py (so the repository's conftest files apply), runs it with `python -m pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

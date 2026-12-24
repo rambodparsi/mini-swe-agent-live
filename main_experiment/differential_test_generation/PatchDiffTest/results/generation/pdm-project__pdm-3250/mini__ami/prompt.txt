@@ -1,0 +1,245 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. src/pdm/cli/filters.py - GroupSelection::__iter__ (reaches src/pdm/cli/filters.py - GroupSelection::_translated_groups)
+2. src/pdm/pytest.py - caller (reaches src/pdm/cli/filters.py - GroupSelection::_translated_groups)
+</functions_to_test>
+
+<patch_1>
+diff --git a/src/pdm/cli/filters.py b/src/pdm/cli/filters.py
+index b8e6f217..27c702f7 100644
+--- a/src/pdm/cli/filters.py
++++ b/src/pdm/cli/filters.py
+@@ -5,6 +5,7 @@ from functools import cached_property
+ from typing import TYPE_CHECKING
+ 
+ from pdm.exceptions import PdmUsageError
++from pdm.utils import normalize_name
+ 
+ if TYPE_CHECKING:
+     from typing import Iterator, Sequence
+@@ -80,7 +81,10 @@ class GroupSelection:
+         project = self.project
+         optional_groups = set(project.pyproject.metadata.get("optional-dependencies", {}))
+         dev_groups = set(project.pyproject.dev_dependencies)
+-        groups_set = set(groups)
++        project_groups = set(project.iter_groups())
++        # Compare normalized names while retaining the keys used by the project.
++        group_names = {normalize_name(group): group for group in project_groups}
++        groups_set = {group_names.get(normalize_name(group), group) for group in groups}
+         if groups_set & dev_groups:
+             if not dev:
+                 raise PdmUsageError("--prod is not allowed with dev groups and should be left")
+@@ -91,9 +95,9 @@ class GroupSelection:
+             groups_set.update(optional_groups)
+         if default:
+             groups_set.add("default")
+-        groups_set -= set(self.excluded_groups)
++        groups_set -= {group_names.get(normalize_name(group), group) for group in self.excluded_groups}
+ 
+-        invalid_groups = groups_set - set(project.iter_groups())
++        invalid_groups = groups_set - project_groups
+         if invalid_groups:
+             project.core.ui.echo(
+                 "[d]Ignoring non-existing groups: [success]" f"{', '.join(invalid_groups)}[/]",
+</patch_1>
+
+<patch_2>
+diff --git a/src/pdm/cli/filters.py b/src/pdm/cli/filters.py
+index b8e6f217..76965870 100644
+--- a/src/pdm/cli/filters.py
++++ b/src/pdm/cli/filters.py
+@@ -5,6 +5,7 @@ from functools import cached_property
+ from typing import TYPE_CHECKING
+ 
+ from pdm.exceptions import PdmUsageError
++from pdm.utils import normalize_name
+ 
+ if TYPE_CHECKING:
+     from typing import Iterator, Sequence
+@@ -46,9 +47,9 @@ class GroupSelection:
+ 
+     def one(self) -> str:
+         if self.group:
+-            return self.group
++            return normalize_name(self.group)
+         if len(self.groups) == 1:
+-            return self.groups[0]
++            return normalize_name(self.groups[0])
+         return "dev" if self.dev else "default"
+ 
+     @property
+@@ -80,7 +81,7 @@ class GroupSelection:
+         project = self.project
+         optional_groups = set(project.pyproject.metadata.get("optional-dependencies", {}))
+         dev_groups = set(project.pyproject.dev_dependencies)
+-        groups_set = set(groups)
++        groups_set = {normalize_name(g) if g != ":all" else g for g in groups}
+         if groups_set & dev_groups:
+             if not dev:
+                 raise PdmUsageError("--prod is not allowed with dev groups and should be left")
+@@ -91,7 +92,7 @@ class GroupSelection:
+             groups_set.update(optional_groups)
+         if default:
+             groups_set.add("default")
+-        groups_set -= set(self.excluded_groups)
++        groups_set -= {normalize_name(g) for g in self.excluded_groups}
+ 
+         invalid_groups = groups_set - set(project.iter_groups())
+         if invalid_groups:
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. src/pdm/cli/filters.py - GroupSelection::__iter__
+
+Example test (tests/test_utils.py - test_dependency_group_selection):
+```python
+@pytest.mark.parametrize(
+    "args,golden",
+    [
+        ({"default": True, "dev": None, "groups": ()}, ["default", "test", "doc"]),
+        (
+            {"default": True, "dev": None, "groups": [":all"]},
+            ["default", "web", "auth", "test", "doc"],
+        ),
+        (
+            {"default": True, "dev": True, "groups": ["web"]},
+            ["default", "web", "test", "doc"],
+        ),
+        (
+            {"default": True, "dev": None, "groups": ["web"]},
+            ["default", "web", "test", "doc"],
+        ),
+        ({"default": True, "dev": None, "groups": ["test"]}, ["default", "test"]),
+        (
+            {"default": True, "dev": None, "groups": ["test", "web"]},
+            ["default", "test", "web"],
+        ),
+        ({"default": True, "dev": False, "groups": ["web"]}, ["default", "web"]),
+        ({"default": False, "dev": None, "groups": ()}, ["test", "doc"]),
+    ],
+)
+def test_dependency_group_selection(project, args, golden):
+    setup_dependencies(project)
+    selection = GroupSelection(project, **args)
+    assert sorted(golden) == sorted(selection)
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File tests/test_utils.py, line 466, in test_dependency_group_selection
+    assert sorted(golden) == sorted(selection)
+File src/pdm/cli/filters.py, line 118, in GroupSelection::__iter__
+    return iter(self._translated_groups)
+File src/pdm/cli/filters.py, line 69, in GroupSelection::_translated_groups
+```
+
+## 2. src/pdm/pytest.py - caller
+
+Example test (tests/cli/test_add.py - test_add_editable_package):
+```python
+@pytest.mark.usefixtures("vcs")
+def test_add_editable_package(project, working_set, pdm):
+    # Ensure that correct python version is used.
+    project.environment.python_requires = PySpecSet(">=3.6")
+    pdm(["add", "--dev", "demo"], obj=project, strict=True)
+    pdm(["add", "-de", "git+https://github.com/test-root/demo.git#egg=demo"], obj=project, strict=True)
+
+    group = project.pyproject.dev_dependencies["dev"]
+    assert group == ["-e git+https://github.com/test-root/demo.git#egg=demo"]
+    assert not project.pyproject.dependency_groups
+    locked_candidates = project.get_locked_repository().candidates
+    assert locked_candidates["demo"].prepare(project.environment).revision == "1234567890abcdef"
+    assert working_set["demo"].link_file
+    assert locked_candidates["idna"].version == "2.7"
+    assert "idna" in working_set
+
+    pdm(["sync", "--no-editable"], obj=project, strict=True)
+    assert not working_set["demo"].link_file
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/cli/test_add.py, line 77, in test_add_editable_package
+    pdm(["sync", "--no-editable"], obj=project, strict=True)
+File src/pdm/pytest.py, line 648, in caller
+    core.main(args, "pdm", obj=obj, **kwargs)
+File src/pdm/core.py, line 262, in Core::main
+    self.handle(project, options)
+File src/pdm/core.py, line 194, in Core::handle
+    command.handle(project, options)
+File src/pdm/cli/commands/sync.py, line 50, in Command::handle
+    no_self=options.no_self or "default" not in selection,
+File src/pdm/cli/filters.py, line 121, in GroupSelection::__contains__
+    return group in self._translated_groups
+File src/pdm/cli/filters.py, line 69, in GroupSelection::_translated_groups
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/cli/test_add.py, line 14, in test_add_package
+    pdm(["add", *dev_option, "requests"], obj=project, strict=True)
+File src/pdm/pytest.py, line 648, in caller
+    core.main(args, "pdm", obj=obj, **kwargs)
+File src/pdm/core.py, line 262, in Core::main
+    self.handle(project, options)
+File src/pdm/core.py, line 194, in Core::handle
+    command.handle(project, options)
+File src/pdm/cli/commands/add.py, line 71, in Command::handle
+    self.do_add(
+File src/pdm/cli/commands/add.py, line 117, in Command::do_add
+    group = selection.one()
+File src/pdm/cli/filters.py, line 48, in GroupSelection::one
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("install-pdm.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/cli/test_difftest.py (so the repository's conftest files apply), runs it with `pdm run pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>
