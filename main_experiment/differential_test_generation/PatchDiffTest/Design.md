@@ -435,7 +435,7 @@ executing the stage again, and records that it did.
 | `benchmark.csv` | instance_id, patch, passed, failed_tests, excluded_tests | 3 | – |
 | `roles.csv` | instance_id, pair, role, outcome_class | 3 | 5 |
 | `targets.csv` | instance_id, pair, rank, file, function, patch, trace_length, reached_by_developer_tests, reaches | 3 | 4, 5 |
-| `devsuite/<instance_id>/<version>/` | outcomes, details, traces and meta.json (tests, seconds, interrupted) of the developer suite under base, gold, mini and ami | 3 | 3 |
+| `devsuite/<instance_id>/<version>/` | outcomes, details, traces and meta.json (tests, seconds, interrupted, killed) of the developer suite under base, gold, mini and ami | 3 | 3 |
 | `devsuite/<instance_id>/<pair>/context.json` | test folder, example tests and their shortest traces per target | 3 | 4 |
 | `developer_differences.csv` | instance_id, pair, test, outcome_base, outcome_patch_1, outcome_patch_2 | 3 | – |
 | `benchmark_tests.csv` | instance_id, test, list (FAIL_TO_PASS or PASS_TO_PASS), exists_at_base | 3 | – |

@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tarfile
@@ -15,7 +16,7 @@ from patchdifftest.container.dt_validity import check  # noqa: E402
 from patchdifftest.marks import marks  # noqa: E402
 from patchdifftest.normalize import normalize  # noqa: E402
 from patchdifftest.static import changed_functions, identical  # noqa: E402
-from patchdifftest.stage3_baseline import exclude_environment_failures  # noqa: E402
+from patchdifftest.stage3_baseline import exclude_environment_failures, recover_outcomes  # noqa: E402
 from patchdifftest.traces import clean, entry_points, instrument, rank_targets  # noqa: E402
 
 BASE = "def f(x):\n    return x\n\n\nclass A:\n    def g(self):\n        return 1\n"
@@ -220,3 +221,16 @@ def test_stage_and_job_records(tmp_path):
     stages = json.loads(cfg.out("run.json").read_text())["stages"]
     assert (stages["3"][0]["jobs"], stages["3"][0]["status"]) == (2, "finished")
     assert [r["status"] for r in read_csv(cfg.out("timing.csv"))] == ["passed"]
+
+
+def test_outcomes_of_a_killed_suite_are_recovered_test_by_test(tmp_path):
+    plugin_dir = MODULE / "patchdifftest" / "container"
+    (tmp_path / "test_x.py").write_text("import os, signal\n\ndef test_a():\n    assert 1\n\ndef test_b():\n    assert 0\n\n"
+                                        "def test_c():\n    os.kill(os.getpid(), signal.SIGKILL)\n")  # fmt: skip
+    env = dict(os.environ, DT_OUT=str(tmp_path), PYTEST_PLUGINS="dt_plugin", PYTHONPATH=str(plugin_dir))
+    subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "test_x.py"], cwd=tmp_path, env=env,
+                   capture_output=True)  # fmt: skip
+    assert not (tmp_path / "outcomes.json").exists()
+    assert recover_outcomes(tmp_path) is True and not (tmp_path / "outcomes.partial.jsonl").exists()
+    assert json.loads((tmp_path / "outcomes.json").read_text()) == {"test_x.py::test_a": "passed", "test_x.py::test_b": "failed"}
+    assert list(json.loads((tmp_path / "details.json").read_text())) == ["test_x.py::test_b"]

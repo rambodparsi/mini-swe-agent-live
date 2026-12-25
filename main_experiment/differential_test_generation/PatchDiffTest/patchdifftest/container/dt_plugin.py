@@ -6,6 +6,10 @@ from the main process (also under xdist), also when the session is interrupted w
 {type, message, line, code}} for tests that did not pass, where type and message describe the exception, and line and
 code give the last line of the test file in the traceback. A test file that cannot be imported is one entry, its path,
 with outcome error.
+
+The main process also appends every outcome to $DT_OUT/outcomes.partial.jsonl as soon as it is known, so that a run
+killed before the session ends (a test that hangs past the time limit and ignores SIGINT) keeps the outcomes of the
+tests it finished.
 """
 
 import json
@@ -15,7 +19,7 @@ from pathlib import Path
 
 import dt_trace  # noqa: F401  (makes dt_trace a builtin in every pytest process)
 
-_outcomes, _details = {}, {}
+_outcomes, _details, _main = {}, {}, [True]
 _TYPE = re.compile(r"^([\w.]+(?:Error|Exception|Warning|Exit|Interrupt|Failed|Iteration)\w*|[\w.]*Error):")
 
 
@@ -39,23 +43,33 @@ def _detail(report):
     return out
 
 
+def pytest_configure(config):
+    _main[0] = not hasattr(config, "workerinput")
+
+
+def _record(nodeid, outcome, detail=None):
+    _outcomes[nodeid] = outcome
+    if detail is not None:
+        _details[nodeid] = detail
+    if _main[0]:
+        with open(Path(os.environ["DT_OUT"]) / "outcomes.partial.jsonl", "a") as f:
+            f.write(json.dumps({"id": nodeid, "outcome": outcome, "detail": detail}) + "\n")
+
+
 def pytest_runtest_logreport(report):
     if report.failed and report.when != "call":
-        _outcomes[report.nodeid], _details[report.nodeid] = "error", _detail(report)
+        _record(report.nodeid, "error", _detail(report))
     elif report.when == "call":
-        outcome = report.outcome
-        if report.failed:
-            detail = _detail(report)
-            outcome = "failed" if detail["type"] in ("AssertionError", "Failed", "") else "error"
-            _details[report.nodeid] = detail
-        _outcomes[report.nodeid] = outcome
+        detail = _detail(report) if report.failed else None
+        outcome = ("failed" if detail["type"] in ("AssertionError", "Failed", "") else "error") if detail else report.outcome
+        _record(report.nodeid, outcome, detail)
     elif report.skipped and report.nodeid not in _outcomes:
-        _outcomes[report.nodeid] = "skipped"
+        _record(report.nodeid, "skipped")
 
 
 def pytest_collectreport(report):
     if report.failed:
-        _outcomes[report.nodeid], _details[report.nodeid] = "error", _detail(report)
+        _record(report.nodeid, "error", _detail(report))
 
 
 def pytest_sessionfinish(session, exitstatus):

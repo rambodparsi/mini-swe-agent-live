@@ -98,8 +98,10 @@ The summaries of stages 3–5 (`benchmark.csv`, `roles.csv`, `targets.csv`, `run
   `hatch run`, `pdm run`) build it while the network is there; `UV_NO_SYNC=1` keeps `uv run` from re-syncing later.
   Stages 3b, 4 and 5 then cut the network with `docker network disconnect` before tests or the agent run.
 - A developer-suite run is limited to `suite_timeout`; at the limit pytest gets SIGINT and still writes the outcomes of
-  the tests it finished (`interrupted: true` in `meta.json`). A run that ends without outcomes (killed, or cancelled
-  with Ctrl-C) is an error and is retried the next time the stage runs. Stage 3a follows the benchmark: patch, `test_patch`, `rebuild_cmds`, `test_cmds`, with the benchmark's
+  the tests it finished (`interrupted: true` in `meta.json`). The plugin also writes each outcome as soon as the test
+  ends, so a run that is killed (a test hangs past the limit and ignores SIGINT, as a keras multiprocessing test did)
+  keeps the outcomes of the tests it finished (`killed: true`). A run in which no test finished, or one cancelled with
+  Ctrl-C, is an error and is retried the next time the stage runs. Stage 3a follows the benchmark: patch, `test_patch`, `rebuild_cmds`, `test_cmds`, with the benchmark's
   pytest log parser.
 - Commands run with mini-SWE-agent's SWE-bench shell settings (`bash -c`, `BASH_ENV` for the image's conda
   environment), in all stages.

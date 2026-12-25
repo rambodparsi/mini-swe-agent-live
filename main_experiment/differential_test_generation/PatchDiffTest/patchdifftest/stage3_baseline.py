@@ -7,6 +7,7 @@ import json
 import re
 import shlex
 import time
+from pathlib import Path
 
 from patchdifftest.box import APPLY, DockerBox, check, put_files, start
 from patchdifftest.common import (PATCHES, Config, apply, base_file, checkout, code_patch, pairs, patch_text, read_csv,
@@ -55,6 +56,20 @@ def benchmark_run(cfg: Config, row: dict, name: str) -> dict:
                 failed_tests=json.dumps(failed))  # fmt: skip
 
 
+def recover_outcomes(out: Path) -> bool:
+    """When pytest was killed before its session ended, builds outcomes.json and details.json from the outcomes the
+    plugin appended test by test. Returns whether that was needed."""
+    partial = out / "outcomes.partial.jsonl"
+    lines = [json.loads(x) for x in partial.read_text().splitlines() if x.strip()] if partial.exists() else []
+    partial.unlink(missing_ok=True)
+    if (out / "outcomes.json").exists() or not lines:
+        return False
+    (out / "outcomes.json").write_text(json.dumps({x["id"]: x["outcome"] for x in lines}, indent=0, sort_keys=True))
+    details = {x["id"]: x["detail"] for x in lines if x["detail"]}
+    (out / "details.json").write_text(json.dumps(details, indent=0, sort_keys=True))
+    return True
+
+
 def suite_run(cfg: Config, row: dict, repo, name: str, functions: list[dict]) -> dict:
     """3b: the developer suite (test_cmds, no test_patch) on the base commit (name "base") or with one patch's code
     files applied; each function the patch adds or modifies gets PatchDiff's trace decorator."""
@@ -83,7 +98,8 @@ def suite_run(cfg: Config, row: dict, repo, name: str, functions: list[dict]) ->
     finally:
         box.cleanup()
     (out / "run_output.txt").write_text("\n".join(output.splitlines()[-300:]) + "\n")
-    if not (out / "outcomes.json").exists():  # killed or cancelled: no result, so the job is retried next time
+    killed = recover_outcomes(out)
+    if not (out / "outcomes.json").exists():  # no test finished (or cancelled): no result, so the job is retried
         raise RuntimeError(f"the developer suite of {name} ended without outcomes; see {out / 'run_output.txt'}")
     raw = [json.loads(x) for f in out.glob("traces.*.jsonl") for x in f.read_text().splitlines()]
     for f in [*out.glob("traces.*.jsonl"), *out.glob("modules.*.txt")]:
@@ -94,7 +110,7 @@ def suite_run(cfg: Config, row: dict, repo, name: str, functions: list[dict]) ->
     session = json.loads((out / "session.json").read_text()) if (out / "session.json").exists() else {}
     meta = dict(instance_id=row["instance_id"], version=name, tests=len(outcomes), traces=len(traces),
                 functions=sum(map(len, names.values())), seconds=round(time.time() - start_time),
-                interrupted=session.get("exitstatus") == 2)  # fmt: skip
+                interrupted=killed or session.get("exitstatus") == 2, killed=killed)  # fmt: skip
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
     return meta
 
