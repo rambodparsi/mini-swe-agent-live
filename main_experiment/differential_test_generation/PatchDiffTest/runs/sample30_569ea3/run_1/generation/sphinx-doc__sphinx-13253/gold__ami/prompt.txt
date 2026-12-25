@@ -1,0 +1,629 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. sphinx/pycode/__init__.py - ModuleAnalyzer::get_module_source
+2. sphinx/ext/autodoc/__init__.py - Documenter::generate (reaches sphinx/ext/autodoc/importer.py - import_object)
+3. sphinx/ext/autosummary/__init__.py - import_by_name (reaches sphinx/ext/autodoc/importer.py - import_module)
+4. sphinx/ext/autodoc/importer.py - _StubFileLoader::get_source (changed by a patch; no developer test reaches it)
+5. sphinx/pycode/__init__.py - ModuleAnalyzer::for_module (reaches sphinx/pycode/__init__.py - ModuleAnalyzer::get_module_source)
+6. sphinx/builders/__init__.py - Builder::read (reaches sphinx/ext/autodoc/importer.py - import_object)
+7. sphinx/ext/autosummary/generate.py - generate_autosummary_docs (reaches sphinx/ext/autodoc/importer.py - import_module)
+8. sphinx/ext/autodoc/__init__.py - ClassDocumenter::format_signature (reaches sphinx/pycode/__init__.py - ModuleAnalyzer::get_module_source)
+9. sphinx/ext/autosummary/generate.py - main (reaches sphinx/ext/autodoc/importer.py - import_module)
+</functions_to_test>
+
+<patch_1>
+diff --git a/sphinx/pycode/__init__.py b/sphinx/pycode/__init__.py
+index 802ae14a45..8191d92bb3 100644
+--- a/sphinx/pycode/__init__.py
++++ b/sphinx/pycode/__init__.py
+@@ -69,8 +69,13 @@ def get_module_source(modname: str) -> tuple[_StrPath | None, str | None]:
+             else:
+                 mod_path = mod_path.with_suffix('.py')
+         elif mod_path.suffix not in {'.py', '.pyw'}:
+-            msg = f'source is not a .py file: {mod_path!r}'
+-            raise PycodeError(msg)
++            # For native modules (.so, .pyd, etc.), look for a .pyi stub file
++            stub_path = mod_path.parent / (mod_path.name.split('.')[0] + '.pyi')
++            if stub_path.is_file():
++                mod_path = stub_path
++            else:
++                msg = f'source is not a .py file: {mod_path!r}'
++                raise PycodeError(msg)
+ 
+         if not mod_path.is_file():
+             msg = f'source file is not present: {mod_path!r}'
+</patch_1>
+
+<patch_2>
+diff --git a/sphinx/ext/autodoc/importer.py b/sphinx/ext/autodoc/importer.py
+index ab12df51097..c51a124cd5c 100644
+--- a/sphinx/ext/autodoc/importer.py
++++ b/sphinx/ext/autodoc/importer.py
+@@ -9,6 +9,10 @@
+ import traceback
+ import typing
+ from enum import Enum
++from importlib.abc import FileLoader
++from importlib.machinery import EXTENSION_SUFFIXES
++from importlib.util import decode_source, find_spec, module_from_spec, spec_from_loader
++from pathlib import Path
+ from typing import TYPE_CHECKING, NamedTuple
+ 
+ from sphinx.errors import PycodeError
+@@ -32,6 +36,7 @@
+ 
+     from sphinx.ext.autodoc import ObjectMember
+ 
++_NATIVE_SUFFIXES: frozenset[str] = frozenset({'.pyx', *EXTENSION_SUFFIXES})
+ logger = logging.getLogger(__name__)
+ 
+ 
+@@ -150,14 +155,76 @@ def unmangle(subject: Any, name: str) -> str | None:
+     return name
+ 
+ 
+-def import_module(modname: str) -> Any:
+-    """Call importlib.import_module(modname), convert exceptions to ImportError."""
++def import_module(modname: str, try_reload: bool = False) -> Any:
++    if modname in sys.modules:
++        return sys.modules[modname]
++
++    original_module_names = frozenset(sys.modules)
+     try:
+-        return importlib.import_module(modname)
++        spec = find_spec(modname)
++        if spec is None:
++            msg = f'No module named {modname!r}'
++            raise ModuleNotFoundError(msg, name=modname)  # NoQA: TRY301
++        pyi_path = None
++        if spec.origin is not None:
++            # Try finding a spec for a '.pyi' stubs file for native modules.
++            for suffix in _NATIVE_SUFFIXES:
++                if not spec.origin.endswith(suffix):
++                    continue
++                pyi_path = Path(spec.origin.removesuffix(suffix) + '.pyi')
++                if not pyi_path.is_file():
++                    continue
++                pyi_loader = _StubFileLoader(modname, path=str(pyi_path))
++                pyi_spec = spec_from_loader(modname, loader=pyi_loader)
++                if pyi_spec is not None:
++                    spec = pyi_spec
++                    break
++        if pyi_path is None:
++            module = importlib.import_module(modname)
++        else:
++            if spec.loader is None:
++                msg = 'missing loader'
++                raise ImportError(msg, name=spec.name)  # NoQA: TRY301
++            sys.modules[modname] = module = module_from_spec(spec)
++            spec.loader.exec_module(module)
++    except ImportError:
++        raise
+     except BaseException as exc:
+         # Importing modules may cause any side effects, including
+         # SystemExit, so we need to catch all errors.
+         raise ImportError(exc, traceback.format_exc()) from exc
++    if try_reload and os.environ.get('SPHINX_AUTODOC_RELOAD_MODULES'):
++        new_modules = [m for m in sys.modules if m not in original_module_names]
++        # Try reloading modules with ``typing.TYPE_CHECKING == True``.
++        try:
++            typing.TYPE_CHECKING = True
++            # Ignore failures; we've already successfully loaded these modules
++            with contextlib.suppress(ImportError, KeyError):
++                for m in new_modules:
++                    mod_path = getattr(sys.modules[m], '__file__', '')
++                    if mod_path and mod_path.endswith('.pyi'):
++                        continue
++                    _reload_module(sys.modules[m])
++        finally:
++            typing.TYPE_CHECKING = False
++        module = sys.modules[modname]
++    return module
++
++
++class _StubFileLoader(FileLoader):
++    """Load modules from ``.pyi`` stub files."""
++
++    def get_source(self, fullname: str) -> str:
++        path = self.get_filename(fullname)
++        for suffix in _NATIVE_SUFFIXES:
++            if not path.endswith(suffix):
++                continue
++            path = path.removesuffix(suffix) + '.pyi'
++        try:
++            source_bytes = self.get_data(path)
++        except OSError as exc:
++            raise ImportError from exc
++        return decode_source(source_bytes)
+ 
+ 
+ def _reload_module(module: ModuleType) -> Any:
+@@ -187,22 +254,7 @@ def import_object(
+         objpath = objpath.copy()
+         while module is None:
+             try:
+-                original_module_names = frozenset(sys.modules)
+-                module = import_module(modname)
+-                if os.environ.get('SPHINX_AUTODOC_RELOAD_MODULES'):
+-                    new_modules = [
+-                        m for m in sys.modules if m not in original_module_names
+-                    ]
+-                    # Try reloading modules with ``typing.TYPE_CHECKING == True``.
+-                    try:
+-                        typing.TYPE_CHECKING = True
+-                        # Ignore failures; we've already successfully loaded these modules
+-                        with contextlib.suppress(ImportError, KeyError):
+-                            for m in new_modules:
+-                                _reload_module(sys.modules[m])
+-                    finally:
+-                        typing.TYPE_CHECKING = False
+-                    module = sys.modules[modname]
++                module = import_module(modname, try_reload=True)
+                 logger.debug('[autodoc] import %s => %r', modname, module)
+             except ImportError as exc:
+                 logger.debug('[autodoc] import %s => failed', modname)
+@@ -249,7 +301,8 @@ def import_object(
+         if isinstance(exc, ImportError):
+             # import_module() raises ImportError having real exception obj and
+             # traceback
+-            real_exc, traceback_msg = exc.args
++            real_exc = exc.args[0]
++            traceback_msg = traceback.format_exception(exc)
+             if isinstance(real_exc, SystemExit):
+                 errmsg += (
+                     '; the module executes module level statement '
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. sphinx/pycode/__init__.py - ModuleAnalyzer::get_module_source
+
+Example test (tests/test_pycode/test_pycode.py - test_ModuleAnalyzer_get_module_source):
+```python
+def test_ModuleAnalyzer_get_module_source():
+    assert ModuleAnalyzer.get_module_source('sphinx') == (
+        sphinx.__file__,
+        sphinx.__loader__.get_source('sphinx'),
+    )
+
+    # failed to obtain source information from builtin modules
+    with pytest.raises(PycodeError):
+        ModuleAnalyzer.get_module_source('builtins')
+    with pytest.raises(PycodeError):
+        ModuleAnalyzer.get_module_source('itertools')
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/test_pycode/test_pycode.py, line 18, in test_ModuleAnalyzer_get_module_source
+    assert ModuleAnalyzer.get_module_source('sphinx') == (
+File sphinx/pycode/__init__.py, line 30, in ModuleAnalyzer::get_module_source
+```
+
+## 2. sphinx/ext/autodoc/__init__.py - Documenter::generate
+
+Example test (tests/test_extensions/test_ext_autodoc.py - test_autodoc_decorator):
+```python
+@pytest.mark.sphinx('html', testroot='ext-autodoc')
+def test_autodoc_decorator(app):
+    actual = do_autodoc(app, 'decorator', 'target.decorator.deco1')
+    assert list(actual) == [
+        '',
+        '.. py:decorator:: deco1',
+        '   :module: target.decorator',
+        '',
+        '   docstring for deco1',
+        '',
+    ]
+
+    actual = do_autodoc(app, 'decorator', 'target.decorator.deco2')
+    assert list(actual) == [
+        '',
+        '.. py:decorator:: deco2(condition, message)',
+        '   :module: target.decorator',
+        '',
+        '   docstring for deco2',
+        '',
+    ]
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/test_extensions/test_ext_autodoc.py, line 413, in test_new_documenter
+    actual = do_autodoc(app, 'module', 'target', options)
+File tests/test_extensions/autodoc_util.py, line 33, in do_autodoc
+    documenter.generate()
+File sphinx/ext/autodoc/__init__.py, line 1012, in Documenter::generate
+    self._generate(more_content, real_modname, check_module, all_members)
+File sphinx/ext/autodoc/__init__.py, line 1031, in Documenter::_generate
+    self.analyzer = ModuleAnalyzer.for_module(self.real_modname)
+File sphinx/pycode/__init__.py, line 119, in ModuleAnalyzer::for_module
+    filename, source = cls.get_module_source(modname)
+File sphinx/pycode/__init__.py, line 30, in ModuleAnalyzer::get_module_source
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_extensions/test_ext_autodoc.py, line 494, in test_autodoc_decorator
+    actual = do_autodoc(app, 'decorator', 'target.decorator.deco1')
+File tests/test_extensions/autodoc_util.py, line 33, in do_autodoc
+    documenter.generate()
+File sphinx/ext/autodoc/__init__.py, line 1009, in Documenter::generate
+    if not self.import_object():
+File sphinx/ext/autodoc/__init__.py, line 485, in Documenter::import_object
+    ret = import_object(
+File sphinx/ext/autodoc/importer.py, line 240, in import_object
+```
+
+## 3. sphinx/ext/autosummary/__init__.py - import_by_name
+
+Example test (tests/test_extensions/test_ext_autosummary.py - test_import_by_name):
+```python
+def test_import_by_name():
+    import sphinx
+    import sphinx.ext.autosummary
+
+    prefixed_name, obj, parent, modname = import_by_name('sphinx')
+    assert prefixed_name == 'sphinx'
+    assert obj is sphinx
+    assert parent is None
+    assert modname == 'sphinx'
+
+    prefixed_name, obj, parent, modname = import_by_name(
+        'sphinx.ext.autosummary.__name__'
+    )
+    assert prefixed_name == 'sphinx.ext.autosummary.__name__'
+    assert obj is sphinx.ext.autosummary.__name__
+    assert parent is sphinx.ext.autosummary
+    assert modname == 'sphinx.ext.autosummary'
+
+    prefixed_name, obj, parent, modname = import_by_name(
+        'sphinx.ext.autosummary.Autosummary.get_items'
+    )
+    assert prefixed_name == 'sphinx.ext.autosummary.Autosummary.get_items'
+    assert obj == sphinx.ext.autosummary.Autosummary.get_items
+    assert parent is sphinx.ext.autosummary.Autosummary
+    assert modname == 'sphinx.ext.autosummary'
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_extensions/test_ext_autosummary.py, line 773, in test_import_by_name
+    prefixed_name, obj, parent, modname = import_by_name('sphinx')
+File sphinx/ext/autosummary/__init__.py, line 709, in import_by_name
+    obj, parent, modname = _import_by_name(
+File sphinx/ext/autosummary/__init__.py, line 748, in _import_by_name
+    import_module(modname)
+File sphinx/ext/autodoc/importer.py, line 158, in import_module
+```
+
+## 5. sphinx/pycode/__init__.py - ModuleAnalyzer::for_module
+
+Example test (tests/test_pycode/test_pycode.py - test_ModuleAnalyzer_for_module):
+```python
+def test_ModuleAnalyzer_for_module(rootdir):
+    analyzer = ModuleAnalyzer.for_module('sphinx')
+    assert analyzer.modname == 'sphinx'
+    assert analyzer.srcname == str(SPHINX_MODULE_PATH)
+
+    saved_path = sys.path.copy()
+    sys.path.insert(0, str(rootdir / 'test-pycode'))
+    try:
+        analyzer = ModuleAnalyzer.for_module('cp_1251_coded')
+        docs = analyzer.find_attr_docs()
+        assert docs == {('', 'X'): ['It MUST look like X="\u0425"', '']}
+    finally:
+        sys.path[:] = saved_path
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/test_pycode/test_pycode.py, line 43, in test_ModuleAnalyzer_for_module
+    analyzer = ModuleAnalyzer.for_module('sphinx')
+File sphinx/pycode/__init__.py, line 119, in ModuleAnalyzer::for_module
+    filename, source = cls.get_module_source(modname)
+File sphinx/pycode/__init__.py, line 30, in ModuleAnalyzer::get_module_source
+```
+
+## 6. sphinx/builders/__init__.py - Builder::read
+
+Example test (tests/test_builders/test_incremental_reading.py - test_incremental_reading):
+```python
+@pytest.mark.sphinx(
+    'dummy',
+    testroot='root',
+    srcdir='test_builder',
+    freshenv=True,
+)
+def test_incremental_reading(app):
+    # first reading
+    updated = app.builder.read()
+    assert set(updated) == app.env.found_docs == set(app.env.all_docs)
+    assert updated == sorted(updated)  # sorted by alphanumeric
+
+    # test if exclude_patterns works ok
+    assert 'subdir/excluded' not in app.env.found_docs
+
+    # before second reading, add, modify and remove source files
+    (app.srcdir / 'new.txt').write_text('New file\n========\n', encoding='utf8')
+    app.env.all_docs['index'] = 0  # mark as modified
+    (app.srcdir / 'autodoc.txt').unlink()
+
+    # second reading
+    updated = app.builder.read()
+
+    assert set(updated) == {'index', 'new'}
+    assert 'autodoc' not in app.env.all_docs
+    assert 'autodoc' not in app.env.found_docs
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/test_builders/test_incremental_reading.py, line 18, in test_incremental_reading
+    updated = app.builder.read()
+File sphinx/builders/__init__.py, line 516, in Builder::read
+    self._read_serial(docnames)
+File sphinx/builders/__init__.py, line 581, in Builder::_read_serial
+    self.read_doc(docname)
+File sphinx/builders/__init__.py, line 645, in Builder::read_doc
+    publisher.publish()
+File sphinx/io.py, line 105, in SphinxStandaloneReader::read
+    self.parse()
+File sphinx/parsers.py, line 86, in RSTParser::parse
+    self.statemachine.run(inputlines, document, inliner=self.inliner)
+File sphinx/ext/autodoc/directive.py, line 173, in AutodocDirective::run
+    documenter.generate(more_content=self.content)
+File sphinx/ext/autodoc/__init__.py, line 1012, in Documenter::generate
+    self._generate(more_content, real_modname, check_module, all_members)
+File sphinx/ext/autodoc/__init__.py, line 1031, in Documenter::_generate
+    self.analyzer = ModuleAnalyzer.for_module(self.real_modname)
+File sphinx/pycode/__init__.py, line 119, in ModuleAnalyzer::for_module
+    filename, source = cls.get_module_source(modname)
+File sphinx/pycode/__init__.py, line 30, in ModuleAnalyzer::get_module_source
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_builders/test_incremental_reading.py, line 18, in test_incremental_reading
+    updated = app.builder.read()
+File sphinx/builders/__init__.py, line 516, in Builder::read
+    self._read_serial(docnames)
+File sphinx/builders/__init__.py, line 581, in Builder::_read_serial
+    self.read_doc(docname)
+File sphinx/builders/__init__.py, line 645, in Builder::read_doc
+    publisher.publish()
+File sphinx/io.py, line 105, in SphinxStandaloneReader::read
+    self.parse()
+File sphinx/parsers.py, line 86, in RSTParser::parse
+    self.statemachine.run(inputlines, document, inliner=self.inliner)
+File sphinx/ext/autodoc/directive.py, line 173, in AutodocDirective::run
+    documenter.generate(more_content=self.content)
+File sphinx/ext/autodoc/__init__.py, line 1009, in Documenter::generate
+    if not self.import_object():
+File sphinx/ext/autodoc/__init__.py, line 485, in Documenter::import_object
+    ret = import_object(
+File sphinx/ext/autodoc/importer.py, line 240, in import_object
+```
+
+## 7. sphinx/ext/autosummary/generate.py - generate_autosummary_docs
+
+Example test (tests/test_extensions/test_ext_autosummary.py - test_generate_autosummary_docs_property):
+```python
+@pytest.mark.sphinx(
+    'html',
+    testroot='ext-autodoc',
+    confoverrides={'extensions': ['sphinx.ext.autosummary']},
+)
+def test_generate_autosummary_docs_property(app):
+    with patch('sphinx.ext.autosummary.generate.find_autosummary_in_files') as mock:
+        mock.return_value = [
+            AutosummaryEntry('target.methods.Base.prop', 'prop', None, False)
+        ]
+        generate_autosummary_docs([], output_dir=app.srcdir, app=app)
+
+    content = (app.srcdir / 'target.methods.Base.prop.rst').read_text(encoding='utf8')
+    assert content == (
+        'target.methods.Base.prop\n'
+        '========================\n'
+        '\n'
+        '.. currentmodule:: target.methods\n'
+        '\n'
+        '.. autoproperty:: Base.prop'
+    )
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_extensions/test_ext_autosummary.py, line 876, in test_generate_autosummary_docs_property
+    generate_autosummary_docs([], output_dir=app.srcdir, app=app)
+File sphinx/ext/autosummary/generate.py, line 563, in generate_autosummary_docs
+    name, obj, parent, modname = import_by_name(entry.name)
+File sphinx/ext/autosummary/__init__.py, line 709, in import_by_name
+    obj, parent, modname = _import_by_name(
+File sphinx/ext/autosummary/__init__.py, line 736, in _import_by_name
+    mod = import_module(modname)
+File sphinx/ext/autodoc/importer.py, line 158, in import_module
+```
+
+## 8. sphinx/ext/autodoc/__init__.py - ClassDocumenter::format_signature
+
+Example test (tests/test_extensions/test_ext_autodoc.py - test_format_signature):
+```python
+@pytest.mark.sphinx('html', testroot='root')
+def test_format_signature(app):
+    def process_signature(app, what, name, obj, options, args, retann):
+        processed_signatures.append((what, name))
+        if name == 'bar':
+            return '42', None
+        return None
+
+    def skip_member(app, what, name, obj, skip, options):
+        if name in {'__special1__', '__special2__'}:
+            return skip
+        if name.startswith('__'):
+            return True
+        if name == 'skipmeth':
+            return True
+        return None
+
+    app.connect('autodoc-process-signature', process_signature)
+    app.connect('autodoc-skip-member', skip_member)
+
+    directive = make_directive_bridge(app.env)
+
+    def formatsig(objtype, name, obj, args, retann):
+        inst = app.registry.documenters[objtype](directive, name)
+        inst.fullname = name
+        inst.doc_as_attr = False  # for class objtype
+        inst.parent = object  # dummy
+        inst.object = obj
+        inst.objpath = [name]
+        inst.args = args
+        inst.retann = retann
+        res = inst.format_signature()
+        print(res)
+        return res
+
+    # no signatures for modules
+    assert formatsig('module', 'test', None, None, None) == ''
+
+    # test for functions
+    def f(a, b, c=1, **d):
+        pass
+
+    def g(a='\n'):
+        pass
+
+    assert formatsig('function', 'f', f, None, None) == '(a, b, c=1, **d)'
+    assert formatsig('function', 'f', f, 'a, b, c, d', None) == '(a, b, c, d)'
+    assert formatsig('function', 'g', g, None, None) == r"(a='\n')"
+
+    # test for classes
+    class D:
+        pass
+
+    class E:
+        def __init__(self):
+            pass
+
+    # an empty init and no init are the same
+    for C in (D, E):
+        assert formatsig('class', 'D', C, None, None) == '()'
+    ...
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/test_extensions/test_ext_autodoc.py, line 190, in test_format_signature
+    assert formatsig('class', 'D', C, None, None) == '()'
+File tests/test_extensions/test_ext_autodoc.py, line 162, in formatsig
+    res = inst.format_signature()
+File sphinx/ext/autodoc/__init__.py, line 1833, in ClassDocumenter::format_signature
+    overloads = self.get_overloaded_signatures()
+File sphinx/ext/autodoc/__init__.py, line 1860, in ClassDocumenter::get_overloaded_signatures
+    analyzer = ModuleAnalyzer.for_module(cls.__module__)
+File sphinx/pycode/__init__.py, line 119, in ModuleAnalyzer::for_module
+    filename, source = cls.get_module_source(modname)
+File sphinx/pycode/__init__.py, line 30, in ModuleAnalyzer::get_module_source
+```
+
+## 9. sphinx/ext/autosummary/generate.py - main
+
+Example test (tests/test_extensions/test_ext_autosummary.py - test_autogen):
+```python
+def test_autogen(rootdir, tmp_path):
+    with chdir(rootdir / 'test-templating'):
+        args = ['-o', str(tmp_path), '-t', '.', 'autosummary_templating.txt']
+        autogen_main(args)
+        assert (tmp_path / 'sphinx.application.TemplateBridge.rst').exists()
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/test_extensions/test_ext_autosummary.py, line 932, in test_autogen
+    autogen_main(args)
+File sphinx/ext/autosummary/generate.py, line 868, in main
+    written_files = generate_autosummary_docs(
+File sphinx/ext/autosummary/generate.py, line 586, in generate_autosummary_docs
+    content = generate_autosummary_content(
+File sphinx/ext/autosummary/generate.py, line 355, in generate_autosummary_content
+    ns['methods'], ns['all_methods'] = _get_members(
+File sphinx/ext/autosummary/generate.py, line 440, in _get_members
+    all_members = _get_all_members(doc, app, obj)
+File sphinx/ext/autosummary/generate.py, line 424, in _get_all_members
+    return _get_class_members(obj)
+File sphinx/ext/autosummary/generate.py, line 406, in _get_class_members
+    members = sphinx.ext.autodoc.importer.get_class_members(obj, None, safe_getattr)
+File sphinx/ext/autodoc/importer.py, line 409, in get_class_members
+    analyzer = ModuleAnalyzer.for_module(modname)
+File sphinx/pycode/__init__.py, line 119, in ModuleAnalyzer::for_module
+    filename, source = cls.get_module_source(modname)
+File sphinx/pycode/__init__.py, line 30, in ModuleAnalyzer::get_module_source
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_extensions/test_ext_autosummary.py, line 932, in test_autogen
+    autogen_main(args)
+File sphinx/ext/autosummary/generate.py, line 868, in main
+    written_files = generate_autosummary_docs(
+File sphinx/ext/autosummary/generate.py, line 563, in generate_autosummary_docs
+    name, obj, parent, modname = import_by_name(entry.name)
+File sphinx/ext/autosummary/__init__.py, line 709, in import_by_name
+    obj, parent, modname = _import_by_name(
+File sphinx/ext/autosummary/__init__.py, line 736, in _import_by_name
+    mod = import_module(modname)
+File sphinx/ext/autodoc/importer.py, line 158, in import_module
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("sphinx.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/test_extensions/test_difftest.py (so the repository's conftest files apply), runs it with `pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

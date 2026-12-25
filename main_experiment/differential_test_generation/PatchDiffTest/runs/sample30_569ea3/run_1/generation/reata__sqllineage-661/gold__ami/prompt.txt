@@ -1,0 +1,246 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. sqllineage/runner.py - LineageRunner::_eval (reaches sqllineage/core/parser/sqlfluff/utils.py - list_join_clause)
+2. sqllineage/runner.py - wrapper (reaches sqllineage/core/parser/sqlfluff/utils.py - list_join_clause)
+3. sqllineage/cli.py - main (reaches sqllineage/core/parser/sqlfluff/utils.py - list_join_clause)
+</functions_to_test>
+
+<patch_1>
+diff --git a/sqllineage/core/parser/sqlfluff/utils.py b/sqllineage/core/parser/sqlfluff/utils.py
+index 6d841c4..62decf3 100644
+--- a/sqllineage/core/parser/sqlfluff/utils.py
++++ b/sqllineage/core/parser/sqlfluff/utils.py
+@@ -87,6 +87,18 @@ def list_join_clause(segment: BaseSegment) -> List[BaseSegment]:
+     traverse from_clause, recursively goes into bracket by default
+     """
+     if segment.type in ["from_clause", "update_statement"]:
++        # for select from subquery, do not recursively go into subquery
++        if from_expression := segment.get_child("from_expression"):
++            join_clause = from_expression.get_child("join_clause")
++            if not join_clause:
++                try:
++                    next(from_expression.recursive_crawl("select_clause"))
++                except StopIteration:
++                    pass
++                else:
++                    # no join at top level, and there is select statement in from_clause
++                    return []
++        # otherwise, recursively find join_clause
+         return list(segment.recursive_crawl("join_clause"))
+     return []
+</patch_1>
+
+<patch_2>
+diff --git a/sqllineage/core/parser/sqlfluff/utils.py b/sqllineage/core/parser/sqlfluff/utils.py
+index 6d841c4c..62decf30 100644
+--- a/sqllineage/core/parser/sqlfluff/utils.py
++++ b/sqllineage/core/parser/sqlfluff/utils.py
+@@ -87,6 +87,18 @@ def list_join_clause(segment: BaseSegment) -> List[BaseSegment]:
+     traverse from_clause, recursively goes into bracket by default
+     """
+     if segment.type in ["from_clause", "update_statement"]:
++        # for select from subquery, do not recursively go into subquery
++        if from_expression := segment.get_child("from_expression"):
++            join_clause = from_expression.get_child("join_clause")
++            if not join_clause:
++                try:
++                    next(from_expression.recursive_crawl("select_clause"))
++                except StopIteration:
++                    pass
++                else:
++                    # no join at top level, and there is select statement in from_clause
++                    return []
++        # otherwise, recursively find join_clause
+         return list(segment.recursive_crawl("join_clause"))
+     return []
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. sqllineage/runner.py - LineageRunner::_eval
+
+Example test (tests/core/test_exception.py - test_syntax_warning_no_semicolon_in_tsql):
+```python
+def test_syntax_warning_no_semicolon_in_tsql():
+    with pytest.warns(SyntaxWarning):
+        LineageRunner(
+            """SELECT * FROM foo
+SELECT * FROM bar""",
+            dialect="tsql",
+        )._eval()
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File tests/core/test_exception.py, line 57, in test_syntax_warning_no_semicolon_in_tsql
+    )._eval()
+File sqllineage/runner.py, line 200, in LineageRunner::_eval
+    stmt_holder = analyzer.analyze(stmt, session.metadata_provider)
+File sqllineage/core/parser/sqlfluff/analyzer.py, line 64, in SqlFluffLineageAnalyzer::analyze
+    lineage_holder = extractor.extract(
+File sqllineage/core/parser/sqlfluff/extractors/select.py, line 46, in SelectExtractor::extract
+    for sq in self.list_subquery(segment):
+File sqllineage/core/parser/sqlfluff/extractors/base.py, line 84, in BaseExtractor::list_subquery
+    result = cls._parse_subquery(list_subqueries(segment))
+File sqllineage/core/parser/sqlfluff/utils.py, line 185, in list_subqueries
+    for join_clause in list_join_clause(segment):
+File sqllineage/core/parser/sqlfluff/utils.py, line 85, in list_join_clause
+```
+
+## 2. sqllineage/runner.py - wrapper
+
+Example test (tests/sql/column/test_column_update.py - test_column_update_with_single_table):
+```python
+def test_column_update_with_single_table():
+    sql = """
+    update
+        public.tgt_tbl1 as t
+    set
+        name  = s.name,
+        email = s.address
+    from
+        public.src_tbl1 as s
+    where
+        s.id = t.id
+    """
+    assert_column_lineage_equal(
+        sql,
+        [
+            (
+                ColumnQualifierTuple("name", "public.src_tbl1"),
+                ColumnQualifierTuple("name", "public.tgt_tbl1"),
+            ),
+            (
+                ColumnQualifierTuple("address", "public.src_tbl1"),
+                ColumnQualifierTuple("email", "public.tgt_tbl1"),
+            ),
+        ],
+        test_sqlparse=False,
+    )
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File tests/sql/column/test_column_update.py, line 17, in test_column_update_with_single_table
+    assert_column_lineage_equal(
+File tests/helpers.py, line 92, in assert_column_lineage_equal
+    _assert_column_lineage(lr_sqlfluff, column_lineages)
+File tests/helpers.py, line 49, in _assert_column_lineage
+    actual = {(lineage[0], lineage[-1]) for lineage in set(lr.get_column_lineage())}
+File sqllineage/runner.py, line 26, in wrapper
+    self._eval()
+File sqllineage/runner.py, line 200, in LineageRunner::_eval
+    stmt_holder = analyzer.analyze(stmt, session.metadata_provider)
+File sqllineage/core/parser/sqlfluff/analyzer.py, line 64, in SqlFluffLineageAnalyzer::analyze
+    lineage_holder = extractor.extract(
+File sqllineage/core/parser/sqlfluff/extractors/update.py, line 64, in UpdateExtractor::extract
+    for read_table in self._list_table_from_from_clause_or_join_clause(
+File sqllineage/core/parser/sqlfluff/extractors/base.py, line 112, in BaseExtractor::_list_table_from_from_clause_or_join_clause
+    for join_clause in list_join_clause(segment):
+File sqllineage/core/parser/sqlfluff/utils.py, line 85, in list_join_clause
+```
+
+## 3. sqllineage/cli.py - main
+
+Example test (tests/core/test_cli.py - test_cli_dummy):
+```python
+@patch("socketserver.BaseServer.serve_forever")
+def test_cli_dummy(_):
+    main([])
+    main(["-e", "select * from dual"])
+    main(["-e", "insert into foo select * from dual", "-l", "column"])
+    for dirname, _, files in os.walk(SQLLineageConfig.DIRECTORY):
+        if len(files) > 0:
+            sql_file = str(Path(dirname).joinpath(Path(files[0])))
+            main(["-f", sql_file])
+            main(["-e", "select * from dual", "-f", sql_file])
+            main(["-f", sql_file, "-g"])
+            main(["-f", sql_file, "--silent_mode"])
+            main(["-f", sql_file, "--sqlalchemy_url=sqlite:///:memory:"])
+            main(["--sqlalchemy_url=sqlite:///:memory:", "-g"])
+            break
+    main(["-g"])
+    main(["-ds"])
+    main(
+        [
+            "-e",
+            "insert overwrite table tab1 select * from tab1 union select * from tab2",
+            "-g",
+        ]
+    )
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File tests/core/test_cli.py, line 14, in test_cli_dummy
+    main(["-e", "select * from dual"])
+File sqllineage/cli.py, line 128, in main
+    runner.print_table_lineage()
+File sqllineage/runner.py, line 180, in LineageRunner::print_table_lineage
+    print(str(self))
+File sqllineage/runner.py, line 26, in wrapper
+    self._eval()
+File sqllineage/runner.py, line 200, in LineageRunner::_eval
+    stmt_holder = analyzer.analyze(stmt, session.metadata_provider)
+File sqllineage/core/parser/sqlfluff/analyzer.py, line 64, in SqlFluffLineageAnalyzer::analyze
+    lineage_holder = extractor.extract(
+File sqllineage/core/parser/sqlfluff/extractors/select.py, line 46, in SelectExtractor::extract
+    for sq in self.list_subquery(segment):
+File sqllineage/core/parser/sqlfluff/extractors/base.py, line 84, in BaseExtractor::list_subquery
+    result = cls._parse_subquery(list_subqueries(segment))
+File sqllineage/core/parser/sqlfluff/utils.py, line 185, in list_subqueries
+    for join_clause in list_join_clause(segment):
+File sqllineage/core/parser/sqlfluff/utils.py, line 85, in list_join_clause
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("sqllineage.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/sql/column/test_difftest.py (so the repository's conftest files apply), runs it with `pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

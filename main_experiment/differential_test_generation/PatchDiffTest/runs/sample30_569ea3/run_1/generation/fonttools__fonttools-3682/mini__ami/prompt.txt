@@ -1,0 +1,217 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. Lib/fontTools/ttLib/reorderGlyphs.py - reorderGlyphs
+2. Lib/fontTools/ttLib/ttFont.py - TTFont::reorderGlyphs (reaches Lib/fontTools/ttLib/reorderGlyphs.py - reorderGlyphs)
+</functions_to_test>
+
+<patch_1>
+diff --git a/Lib/fontTools/ttLib/reorderGlyphs.py b/Lib/fontTools/ttLib/reorderGlyphs.py
+index 3221261f1..abec9af86 100644
+--- a/Lib/fontTools/ttLib/reorderGlyphs.py
++++ b/Lib/fontTools/ttLib/reorderGlyphs.py
+@@ -268,6 +268,15 @@ def reorderGlyphs(font: ttLib.TTFont, new_glyph_order: List[str]):
+ 
+     font.setGlyphOrder(new_glyph_order)
+ 
++    if "CFF " in font:
++        cff_table = font["CFF "]
++        top_dict = cff_table.cff.topDictIndex[0]
++        charstrings = top_dict.CharStrings.charStrings
++        top_dict.charset = new_glyph_order[1:]
++        top_dict.CharStrings.charStrings = {
++            k: charstrings[k] for k in new_glyph_order
++        }
++
+     coverage_containers = {"GDEF", "GPOS", "GSUB", "MATH"}
+     for tag in coverage_containers:
+         if tag in font.keys():
+</patch_1>
+
+<patch_2>
+diff --git a/Lib/fontTools/ttLib/reorderGlyphs.py b/Lib/fontTools/ttLib/reorderGlyphs.py
+index 3221261f1..9b9237ceb 100644
+--- a/Lib/fontTools/ttLib/reorderGlyphs.py
++++ b/Lib/fontTools/ttLib/reorderGlyphs.py
+@@ -12,6 +12,7 @@ from fontTools.ttLib.tables import otTables as ot
+ from abc import ABC, abstractmethod
+ from dataclasses import dataclass
+ from collections import deque
++from copy import copy
+ from typing import (
+     Optional,
+     Any,
+@@ -244,6 +245,10 @@ def _traverse_ot_data(
+ 
+ 
+ def reorderGlyphs(font: ttLib.TTFont, new_glyph_order: List[str]):
++    """Reorder glyphs, keeping ``.notdef`` first if it is present.
++
++    The caller's glyph order list is not modified.
++    """
+     old_glyph_order = font.getGlyphOrder()
+     if len(new_glyph_order) != len(old_glyph_order):
+         raise ValueError(
+@@ -266,6 +271,12 @@ def reorderGlyphs(font: ttLib.TTFont, new_glyph_order: List[str]):
+     if not_loaded:
+         raise ValueError(f"Everything should be loaded, following aren't: {not_loaded}")
+ 
++    # The missing glyph must remain at glyph ID 0. Do not modify the caller's list.
++    if ".notdef" in new_glyph_order and new_glyph_order[0] != ".notdef":
++        new_glyph_order = [".notdef"] + [
++            name for name in new_glyph_order if name != ".notdef"
++        ]
++
+     font.setGlyphOrder(new_glyph_order)
+ 
+     coverage_containers = {"GDEF", "GPOS", "GSUB", "MATH"}
+@@ -276,3 +287,19 @@ def reorderGlyphs(font: ttLib.TTFont, new_glyph_order: List[str]):
+                 reorder_key = (type(value), getattr(value, "Format", None))
+                 for reorder in _REORDER_RULES.get(reorder_key, []):
+                     reorder.apply(font, value)
++
++    if "CFF " in font:
++        top_dict = font["CFF "].cff.topDictIndex[0]
++        charstrings = top_dict.CharStrings
++        if hasattr(top_dict, "FDSelect") and len(top_dict.FDSelect):
++            # Keep the original FDSelect attached to the CharStrings INDEX,
++            # whose entries still use the old order.
++            fd_select = copy(top_dict.FDSelect)
++            fd_select.gidArray = [
++                charstrings.getItemAndSelector(name)[1] for name in new_glyph_order
++            ]
++            top_dict.FDSelect = fd_select
++        top_dict.charset = new_glyph_order
++        top_dict.CharStrings.charStrings = {
++            name: charstrings.charStrings[name] for name in new_glyph_order
++        }
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. Lib/fontTools/ttLib/reorderGlyphs.py - reorderGlyphs
+
+Example test (Tests/ttLib/reorderGlyphs_test.py - test_reorder_glyphs):
+```python
+@pytest.mark.parametrize("lazy", [True, False, None])
+def test_reorder_glyphs(lazy):
+    font_path = DATA_DIR / "Test-Regular.ttf"
+    font = TTFont(str(font_path), lazy=lazy)
+    old_coverage1 = list(
+        font["GSUB"].table.LookupList.Lookup[0].SubTable[0].Coverage[0].glyphs
+    )
+    old_coverage2 = list(
+        font["GPOS"].table.LookupList.Lookup[0].SubTable[0].Coverage.glyphs
+    )
+
+    ga = font.getGlyphOrder()
+    ga = [ga[0]] + list(reversed(ga[1:]))
+    reorderGlyphs(font, ga)
+
+    new_coverage1 = list(
+        font["GSUB"].table.LookupList.Lookup[0].SubTable[0].Coverage[0].glyphs
+    )
+    new_coverage2 = list(
+        font["GPOS"].table.LookupList.Lookup[0].SubTable[0].Coverage.glyphs
+    )
+
+    assert list(reversed(old_coverage1)) == new_coverage1
+    assert list(reversed(old_coverage2)) == new_coverage2
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File Tests/ttLib/reorderGlyphs_test.py, line 23, in test_reorder_glyphs
+    reorderGlyphs(font, ga)
+File Lib/fontTools/ttLib/reorderGlyphs.py, line 246, in reorderGlyphs
+```
+
+## 2. Lib/fontTools/ttLib/ttFont.py - TTFont::reorderGlyphs
+
+Example test (Tests/ttLib/reorderGlyphs_test.py - test_ttfont_reorder_glyphs):
+```python
+def test_ttfont_reorder_glyphs():
+    font_path = DATA_DIR / "Test-Regular.ttf"
+    font = TTFont(str(font_path))
+    ga = font.getGlyphOrder()
+    ga = [ga[0]] + list(reversed(ga[1:]))
+
+    old_coverage1 = list(
+        font["GSUB"].table.LookupList.Lookup[0].SubTable[0].Coverage[0].glyphs
+    )
+    old_coverage2 = list(
+        font["GPOS"].table.LookupList.Lookup[0].SubTable[0].Coverage.glyphs
+    )
+
+    font.reorderGlyphs(ga)
+
+    new_coverage1 = list(
+        font["GSUB"].table.LookupList.Lookup[0].SubTable[0].Coverage[0].glyphs
+    )
+    new_coverage2 = list(
+        font["GPOS"].table.LookupList.Lookup[0].SubTable[0].Coverage.glyphs
+    )
+
+    assert list(reversed(old_coverage1)) == new_coverage1
+    assert list(reversed(old_coverage2)) == new_coverage2
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File Tests/ttLib/reorderGlyphs_test.py, line 49, in test_ttfont_reorder_glyphs
+    font.reorderGlyphs(ga)
+File Lib/fontTools/ttLib/ttFont.py, line 850, in TTFont::reorderGlyphs
+    reorderGlyphs(self, new_glyph_order)
+File Lib/fontTools/ttLib/reorderGlyphs.py, line 246, in reorderGlyphs
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("package.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as Tests/ttLib/test_difftest.py (so the repository's conftest files apply), runs it with `pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

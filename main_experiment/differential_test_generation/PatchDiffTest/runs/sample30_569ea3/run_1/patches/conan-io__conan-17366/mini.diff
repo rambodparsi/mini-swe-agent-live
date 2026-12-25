@@ -1,0 +1,89 @@
+diff --git a/conans/client/graph/graph_builder.py b/conans/client/graph/graph_builder.py
+index eb08479bb..529635376 100644
+--- a/conans/client/graph/graph_builder.py
++++ b/conans/client/graph/graph_builder.py
+@@ -8,7 +8,7 @@ from conans.client.graph.graph import DepsGraph, Node, CONTEXT_HOST, \
+     CONTEXT_BUILD, TransitiveRequirement, RECIPE_VIRTUAL, RECIPE_EDITABLE, RECIPE_CONSUMER
+ from conans.client.graph.graph import RECIPE_PLATFORM
+ from conans.client.graph.graph_error import GraphLoopError, GraphConflictError, GraphMissingError, \
+-    GraphRuntimeError, GraphError
++    GraphRuntimeError, GraphError, GraphOptionsConflictError
+ from conans.client.graph.profile_node_definer import initialize_conanfile_profile
+ from conans.client.graph.provides import check_graph_provides
+ from conan.errors import ConanException
+@@ -105,23 +105,27 @@ class DepsGraphBuilder(object):
+             # print("Closing a loop from ", node, "=>", prev_node)
+             # Keep previous "test" status only if current is also test
+             prev_node.test = prev_node.test and (node.test or require.test)
+-            self._save_options_conflicts(node, require, prev_node, graph)
++            profile = profile_build if prev_node.context == CONTEXT_BUILD else profile_host
++            self._save_options_conflicts(node, require, prev_node, graph, profile.options)
+             require.process_package_type(node, prev_node)
+             graph.add_edge(node, prev_node, require)
+             node.propagate_closing_loop(require, prev_node)
+ 
+-    def _save_options_conflicts(self, node, require, prev_node, graph):
+-        """ Store the discrepancies of options when closing a diamond, to later report
+-        them. This list is not exhaustive, only the diamond vertix, not other transitives
++    def _save_options_conflicts(self, node, require, prev_node, graph, profile_options):
++        """Reject conflicting options when closing a diamond instead of silently
++        reusing a dependency with a different configuration.
+         """
+         down_options = self._compute_down_options(node, require, prev_node.ref)
+         down_options = down_options._deps_package_options  # noqa
+         if not down_options:
+             return
+         down_pkg_options = _PackageOptions()
+-        for pattern, options in down_options.items():
+-            if ref_matches(prev_node.ref, pattern, is_consumer=False):
+-                down_pkg_options.update_options(options)
++        # Match the same precedence used when preparing a new node: profiles override
++        # recipe requests (except important options).
++        for defined_options in down_options, profile_options._deps_package_options:
++            for pattern, options in defined_options.items():
++                if ref_matches(prev_node.ref, pattern, is_consumer=False):
++                    down_pkg_options.update_options(options)
+         prev_options = {k: v for k, v in prev_node.conanfile.options.items()}
+         for k, v in down_pkg_options.items():
+             prev_value = prev_options.get(k)
+@@ -129,6 +133,7 @@ class DepsGraphBuilder(object):
+                 d = graph.options_conflicts.setdefault(str(prev_node.ref), {})
+                 conflicts = d.setdefault(k, {"value": prev_value}).setdefault("conflicts", [])
+                 conflicts.append((node.ref, v))
++                raise GraphOptionsConflictError(node, prev_node, k, prev_value, v)
+ 
+     @staticmethod
+     def _conflicting_version(require, node,
+diff --git a/conans/client/graph/graph_error.py b/conans/client/graph/graph_error.py
+index d04373ae1..bbd628865 100644
+--- a/conans/client/graph/graph_error.py
++++ b/conans/client/graph/graph_error.py
+@@ -36,6 +36,28 @@ class GraphConflictError(GraphError):
+                f"and open 'graph.html' to inspect the conflict graphically."
+ 
+ 
++class GraphOptionsConflictError(GraphError):
++
++    def __init__(self, node, prev_node, option, value, requested_value):
++        self.node = node
++        self.prev_node = prev_node
++        self.option = option
++        self.value = value
++        self.requested_value = requested_value
++
++    def serialize(self):
++        return {"type": "options_conflict",
++                "src_id": self.node.id, "src_ref": str(self.node.ref),
++                "dst_id": self.prev_node.id, "dst_ref": str(self.prev_node.ref),
++                "option": self.option, "value": self.value,
++                "requested_value": self.requested_value}
++
++    def __str__(self):
++        return (f"Option conflict: {self.prev_node.ref}:{self.option}={self.value}, "
++                f"but {self.node.ref} requires {self.option}={self.requested_value}. "
++                "Define consistent dependency options in the recipes or profile.")
++
++
+ class GraphLoopError(GraphError):
+ 
+     def __init__(self, node, require, ancestor):

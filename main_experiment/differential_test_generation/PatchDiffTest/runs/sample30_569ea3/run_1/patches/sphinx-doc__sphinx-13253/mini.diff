@@ -1,0 +1,200 @@
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index ff91e1b2c..ebac6c030 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -589,6 +589,79 @@ def format_signature(self, **kwargs: Any) -> str:
+         else:
+             return ''
+ 
++    def _format_stub_signatures(self, **kwargs: Any) -> str | None:
++        """Format signatures from a native module's stub, without importing it."""
++        if (
++            self.args is not None
++            or self.analyzer is None
++            or not self.analyzer.srcname.endswith('.pyi')
++        ):
++            return None
++
++        qualname = '.'.join(self.objpath)
++        is_class = self.objtype in {'class', 'exception'}
++        if is_class:
++            for method in ('__init__', '__new__'):
++                if f'{qualname}.{method}' in self.analyzer.signatures:
++                    qualname = f'{qualname}.{method}'
++                    break
++            else:
++                return None
++
++        signatures = self.analyzer.overloads.get(qualname)
++        if not signatures:
++            signature = self.analyzer.signatures.get(qualname)
++            if signature is None:
++                return None
++            signatures = [signature]
++
++        bound = is_class or (
++            self.objtype == 'method'
++            and not inspect.isstaticmethod(
++                self.object, cls=self.parent, name=self.object_name
++            )
++        )
++        if self.config.autodoc_typehints in {'none', 'description'}:
++            kwargs.setdefault('show_annotation', False)
++        if self.config.autodoc_typehints_format == 'short':
++            kwargs.setdefault('unqualified_typehints', True)
++        if is_class:
++            kwargs.setdefault('show_return_annotation', False)
++
++        result = []
++        namespace = vars(sys.modules[self.analyzer.modname])
++        for signature in signatures:
++            signature = evaluate_signature(
++                signature, namespace, self.config.autodoc_type_aliases
++            )
++            if bound:
++                parameters = list(signature.parameters.values())
++                if parameters and parameters[0].kind in {
++                    Parameter.POSITIONAL_ONLY,
++                    Parameter.POSITIONAL_OR_KEYWORD,
++                }:
++                    signature = signature.replace(parameters=parameters[1:])
++            formatted = stringify_signature(signature, **kwargs)
++            if self.config.strip_signature_backslash:
++                formatted = formatted.replace('\\', '\\\\')
++            match = re.match(r'^(\(.*\))\s+->\s+(.*)$', formatted)
++            args, retann = match.groups() if match else (formatted, None)
++            processed = self._events.emit_firstresult(
++                'autodoc-process-signature',
++                self.objtype,
++                self.fullname,
++                self.object,
++                self.options,
++                args,
++                retann,
++            )
++            if processed:
++                args, retann = processed
++            result.append(
++                args + (f' -> {retann}' if retann else '') if args is not None else ''
++            )
++        return '\n'.join(result)
++
+     def add_directive_header(self, sig: str) -> None:
+         """Add the directive header and options to the generated content."""
+         domain = getattr(self, 'domain', 'py')
+@@ -1499,6 +1572,10 @@ def add_directive_header(self, sig: str) -> None:
+             self.add_line('   :async:', sourcename)
+ 
+     def format_signature(self, **kwargs: Any) -> str:
++        stub_signature = self._format_stub_signatures(**kwargs)
++        if stub_signature is not None:
++            return stub_signature
++
+         if self.config.autodoc_typehints_format == 'short':
+             kwargs.setdefault('unqualified_typehints', True)
+ 
+@@ -1824,6 +1901,10 @@ def format_signature(self, **kwargs: Any) -> str:
+             # do not show signatures
+             return ''
+ 
++        stub_signature = self._format_stub_signatures(**kwargs)
++        if stub_signature is not None:
++            return stub_signature
++
+         if self.config.autodoc_typehints_format == 'short':
+             kwargs.setdefault('unqualified_typehints', True)
+ 
+@@ -2463,6 +2544,10 @@ def document_members(self, all_members: bool = False) -> None:
+         pass
+ 
+     def format_signature(self, **kwargs: Any) -> str:
++        stub_signature = self._format_stub_signatures(**kwargs)
++        if stub_signature is not None:
++            return stub_signature
++
+         if self.config.autodoc_typehints_format == 'short':
+             kwargs.setdefault('unqualified_typehints', True)
+ 
+diff --git a/sphinx/pycode/__init__.py b/sphinx/pycode/__init__.py
+index 802ae14a4..2fd3a868b 100644
+--- a/sphinx/pycode/__init__.py
++++ b/sphinx/pycode/__init__.py
+@@ -4,6 +4,7 @@
+ 
+ import tokenize
+ from importlib import import_module
++from importlib.machinery import EXTENSION_SUFFIXES
+ from typing import TYPE_CHECKING
+ 
+ from sphinx.errors import PycodeError
+@@ -21,6 +22,7 @@ class ModuleAnalyzer:
+     attr_docs: dict[tuple[str, str], list[str]]
+     finals: list[str]
+     overloads: dict[str, list[Signature]]
++    signatures: dict[str, Signature]
+     tagorder: dict[str, int]
+     tags: dict[str, tuple[str, int, int]]
+ 
+@@ -68,7 +70,13 @@ def get_module_source(modname: str) -> tuple[_StrPath | None, str | None]:
+                 mod_path = mod_path_pyw
+             else:
+                 mod_path = mod_path.with_suffix('.py')
+-        elif mod_path.suffix not in {'.py', '.pyw'}:
++        elif mod_path.suffix not in {'.py', '.pyw', '.pyi'}:
++            # Extension suffixes can contain an ABI tag (e.g. .cpython-313.so).
++            for suffix in EXTENSION_SUFFIXES:
++                if str(mod_path).endswith(suffix):
++                    stub_path = _StrPath(str(mod_path)[: -len(suffix)] + '.pyi')
++                    if stub_path.is_file():
++                        return stub_path, None
+             msg = f'source is not a .py file: {mod_path!r}'
+             raise PycodeError(msg)
+ 
+@@ -152,6 +160,7 @@ def analyze(self) -> None:
+             self.annotations = parser.annotations
+             self.finals = parser.finals
+             self.overloads = parser.overloads
++            self.signatures = parser.signatures
+             self.tags = parser.definitions
+             self.tagorder = parser.deforders
+             self._analyzed = True
+diff --git a/sphinx/pycode/parser.py b/sphinx/pycode/parser.py
+index 34d30200f..65c5b440f 100644
+--- a/sphinx/pycode/parser.py
++++ b/sphinx/pycode/parser.py
+@@ -247,6 +247,7 @@ def __init__(self, buffers: list[str], encoding: str) -> None:
+         self.deforders: dict[str, int] = {}
+         self.finals: list[str] = []
+         self.overloads: dict[str, list[Signature]] = {}
++        self.signatures: dict[str, Signature] = {}
+         self.typing: str | None = None
+         self.typing_final: str | None = None
+         self.typing_overload: str | None = None
+@@ -473,6 +474,11 @@ def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+         if self.current_function is None:
+             # should be called before setting self.current_function
+             self.add_entry(node.name)
++            from sphinx.util.inspect import signature_from_ast
++
++            qualname = self.get_qualname_for(node.name)
++            if qualname:
++                self.signatures['.'.join(qualname)] = signature_from_ast(node)
+             if self.is_final(node.decorator_list):
+                 self.add_final_entry(node.name)
+             if self.is_overload(node.decorator_list):
+@@ -581,6 +587,7 @@ def __init__(self, code: str, encoding: str = 'utf-8') -> None:
+         self.definitions: dict[str, tuple[str, int, int]] = {}
+         self.finals: list[str] = []
+         self.overloads: dict[str, list[Signature]] = {}
++        self.signatures: dict[str, Signature] = {}
+ 
+     def parse(self) -> None:
+         """Parse the source code."""
+@@ -597,6 +604,7 @@ def parse_comments(self) -> None:
+         self.deforders = picker.deforders
+         self.finals = picker.finals
+         self.overloads = picker.overloads
++        self.signatures = picker.signatures
+ 
+     def parse_definition(self) -> None:
+         """Parse the location of definitions from the code."""
