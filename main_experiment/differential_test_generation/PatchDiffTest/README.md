@@ -58,7 +58,8 @@ task; stages 4 and 5: one job per pair). `--workers` sets how many containers ru
 `config.yaml`, 8); each container gets 4 CPUs and 16 GB. Stage 5 measures stability over ten runs, so give it fewer
 workers than the machine has cores divided by 4, to keep timing-dependent tests from becoming flaky through load. On a
 terminal a live panel shows progress, result counts and the running jobs; in a log file each finished job is one
-line. A job that fails is counted as `error` and written to `errors_stage<N>.txt` in the run folder; the others go on,
+line. A job that fails is counted as `error` and written to `errors_stage<N>.txt` in the run folder (in stage 4 also an
+agent run in which the model never answered, e.g. because the API refused for quota or key); the others go on,
 and rerunning the stage retries only the unfinished jobs. Ctrl-C removes the containers of the run (labelled
 `patchdifftest=1`).
 

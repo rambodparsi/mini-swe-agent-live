@@ -100,12 +100,15 @@ def generate(cfg: Config, row: dict, pair: dict) -> dict:
                 box.get(f"/work/{name}", out / name)
     finally:
         box.cleanup()
+    tokens = usage(out / "trajectory.json")
+    if not tokens["api_calls"]:  # the model never answered (quota, key, network): no result, so the pair is retried
+        raise RuntimeError(f"the model never answered ({info.get('exit_status', '')}); see {out / 'trajectory.json'}")
     submission = info.get("submission", "")
     verdict = ("no_difference" if "NO_DIFFERENCE_FOUND" in submission else "tests" if "TESTS_SUBMITTED" in submission
                else "unfinished")  # fmt: skip
     return dict(instance_id=instance, pair=pair["pair"], verdict=verdict, exit_status=info.get("exit_status", ""),
                 steps=agent.n_calls if agent else 0, cost=round(agent.cost, 4) if agent else 0.0,
-                seconds=round(time.time() - start), **usage(out / "trajectory.json"),
+                seconds=round(time.time() - start), **tokens,
                 prompt_version=cfg.agent["prompt_version"], model=cfg.agent["model"],
                 decoding=json.dumps(cfg.agent["model_kwargs"]))  # fmt: skip
 
