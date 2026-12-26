@@ -309,7 +309,8 @@ PASS_TO_PASS tests are executed with the task's `test_cmds`, following the SWE-b
 2025). A patch passes when all of these tests pass. A benchmark test that fails under the gold patch in this run fails for
 reasons of the environment, such as the current date or a service, and cannot tell patches apart; as in SWE-bench,
 which keeps only tests that pass with the gold patch, such tests are left out of the pass check of all three patches
-of the task and recorded in `benchmark.csv`. Together with the identical pairs of stage 2, the results determine
+of the task and recorded in `benchmark.csv`. When more than five benchmark tests fail under the gold patch, the
+environment of the run itself is broken; such a gold run is discarded and repeated instead. Together with the identical pairs of stage 2, the results determine
 the outcome class of each task and the role of each pair. Computing pass/fail within the module makes the positive
 controls independent of earlier evaluations.
 
@@ -491,6 +492,7 @@ The prompt version is recorded with every run.
 | Agent and model | mini-SWE-agent, `openai/gpt-6.1-sol` |
 | Agent limits per pair | 150 steps, $0.50, 1 hour |
 | Targets per pair | at most 10, at most 3 entry points per changed function |
+| Gold failures above which a benchmark run is repeated | 5 |
 | Tests per target | 1 to 3 |
 | Generation runs per pair | 1 per run; the experiment is repeated in separate runs on the same tasks and settings |
 | Validation runs | 10 per version (base, Patch 1, Patch 2) |

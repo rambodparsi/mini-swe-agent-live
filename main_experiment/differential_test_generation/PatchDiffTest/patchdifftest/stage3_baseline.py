@@ -192,6 +192,10 @@ def run(cfg: Config, workers: int, force: bool = False) -> dict:
 
     def bench(instance, name):
         result = benchmark_run(cfg, rows[instance], name)
+        failed = json.loads(result["failed_tests"])
+        if name == "gold" and len(failed) > cfg.max_gold_failures:  # a broken environment, not a few dated tests
+            raise RuntimeError(f"{len(failed)} benchmark tests failed under the gold patch (more than "
+                               f"max_gold_failures={cfg.max_gold_failures}); the run is retried next time")  # fmt: skip
         cfg.out("benchmark", instance, f"{name}.json").write_text(json.dumps(result, indent=2))
         return "passed" if result["passed"] else "failed"
 

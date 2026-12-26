@@ -39,6 +39,7 @@ class Config:
     docker: dict
     agent: dict
     samples_table: Path | None = None
+    max_gold_failures: int = 5
     only: list[str] = field(default_factory=list)
 
     @classmethod
@@ -69,6 +70,9 @@ def write_csv(path: Path, rows: list[dict], columns: list[str]) -> None:
         writer = csv.DictWriter(f, columns, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
+
+
+csv.field_size_limit(2**31 - 1)  # failed_tests and excluded_tests of a large suite exceed the default
 
 
 def read_csv(path: Path) -> list[dict]:

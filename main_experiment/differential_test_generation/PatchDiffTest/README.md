@@ -98,6 +98,9 @@ The summaries of stages 3–5 (`benchmark.csv`, `roles.csv`, `targets.csv`, `run
   the clock or users), and its pytest command once with `--version`, so that runners managing an environment (`uv run`,
   `hatch run`, `pdm run`) build it while the network is there; `UV_NO_SYNC=1` keeps `uv run` from re-syncing later.
   Stages 3b, 4 and 5 then cut the network with `docker network disconnect` before tests or the agent run.
+- Benchmark tests that fail under the gold patch are left out of the pass check of all three patches; when more
+  than `max_gold_failures` (5) fail, the gold run is treated as a broken environment: it counts as an error and is
+  retried the next time the stage runs (privacyidea-4233 once failed 1,781 tests this way).
 - A developer-suite run is limited to `suite_timeout`; at the limit pytest gets SIGINT and still writes the outcomes of
   the tests it finished (`interrupted: true` in `meta.json`). The plugin also writes each outcome as soon as the test
   ends, so a run that is killed (a test hangs past the limit and ignores SIGINT, as a keras multiprocessing test did)
