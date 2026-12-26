@@ -1,8 +1,8 @@
 {
   "info": {
     "model_stats": {
-      "instance_cost": 0.0,
-      "api_calls": 1
+      "instance_cost": 0.042932200000000004,
+      "api_calls": 4
     },
     "config": {
       "agent": {
@@ -61,8 +61,8 @@
       "environment_type": "minisweagent.environments.docker.DockerEnvironment"
     },
     "mini_version": "2.4.6",
-    "exit_status": "RateLimitError",
-    "submission": ""
+    "exit_status": "Submitted",
+    "submission": "TESTS_SUBMITTED\n"
   },
   "messages": [
     {
@@ -74,13 +74,652 @@
       "content": "Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.\n\n<task>\n1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.\n2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.\n3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:\n   {\"targets\": [{\"target\": \"<file> - <function>\", \"tests\": [\"test_name\", ...], \"reason\": \"<empty if tests is not empty>\"}]}\n4. Finish (see \"Finishing\" below).\n</task>\n\n<functions_to_test>\n1. haystack/components/generators/chat/openai.py - OpenAIChatGenerator::_convert_streaming_chunks_to_chat_message\n2. haystack/components/generators/chat/openai.py - OpenAIChatGenerator::run (reaches haystack/components/generators/chat/openai.py - OpenAIChatGenerator::_convert_streaming_chunks_to_chat_message)\n</functions_to_test>\n\n<patch_1>\ndiff --git a/haystack/components/generators/chat/openai.py b/haystack/components/generators/chat/openai.py\nindex 23bf4672..5dc1d1b4 100644\n--- a/haystack/components/generators/chat/openai.py\n+++ b/haystack/components/generators/chat/openai.py\n@@ -350,19 +350,22 @@ class OpenAIChatGenerator:\n         tool_calls = []\n \n         # Process tool calls if present in any chunk\n-        tool_call_data: Dict[str, Dict[str, str]] = {}  # Track tool calls by ID\n+        # Only the first delta contains the tool call ID; subsequent deltas use the index.\n+        tool_call_data: Dict[int, Dict[str, Any]] = {}\n         for chunk_payload in chunks:\n             tool_calls_meta = chunk_payload.meta.get(\"tool_calls\")\n             if tool_calls_meta:\n                 for delta in tool_calls_meta:\n-                    if not delta.id in tool_call_data:\n-                        tool_call_data[delta.id] = {\"id\": delta.id, \"name\": \"\", \"arguments\": \"\"}\n+                    if delta.index not in tool_call_data:\n+                        tool_call_data[delta.index] = {\"id\": None, \"name\": \"\", \"arguments\": \"\"}\n+                    if delta.id:\n+                        tool_call_data[delta.index][\"id\"] = delta.id\n \n                     if delta.function:\n                         if delta.function.name:\n-                            tool_call_data[delta.id][\"name\"] = delta.function.name\n+                            tool_call_data[delta.index][\"name\"] = delta.function.name\n                         if delta.function.arguments:\n-                            tool_call_data[delta.id][\"arguments\"] = delta.function.arguments\n+                            tool_call_data[delta.index][\"arguments\"] += delta.function.arguments\n \n         # Convert accumulated tool call data into ToolCall objects\n         for call_data in tool_call_data.values():\n</patch_1>\n\n<patch_2>\ndiff --git a/haystack/components/generators/chat/openai.py b/haystack/components/generators/chat/openai.py\nindex 23bf46729d..1b872a0d7b 100644\n--- a/haystack/components/generators/chat/openai.py\n+++ b/haystack/components/generators/chat/openai.py\n@@ -350,19 +350,24 @@ def _convert_streaming_chunks_to_chat_message(\n         tool_calls = []\n \n         # Process tool calls if present in any chunk\n-        tool_call_data: Dict[str, Dict[str, str]] = {}  # Track tool calls by ID\n+        tool_call_data: Dict[str, Dict[str, str]] = {}  # Track tool calls by index\n         for chunk_payload in chunks:\n             tool_calls_meta = chunk_payload.meta.get(\"tool_calls\")\n-            if tool_calls_meta:\n+            if tool_calls_meta is not None:\n                 for delta in tool_calls_meta:\n-                    if not delta.id in tool_call_data:\n-                        tool_call_data[delta.id] = {\"id\": delta.id, \"name\": \"\", \"arguments\": \"\"}\n+                    # We use the index of the tool call to track it across chunks since the ID is not always provided\n+                    if delta.index not in tool_call_data:\n+                        tool_call_data[delta.index] = {\"id\": \"\", \"name\": \"\", \"arguments\": \"\"}\n \n-                    if delta.function:\n-                        if delta.function.name:\n-                            tool_call_data[delta.id][\"name\"] = delta.function.name\n-                        if delta.function.arguments:\n-                            tool_call_data[delta.id][\"arguments\"] = delta.function.arguments\n+                    # Save the ID if present\n+                    if delta.id is not None:\n+                        tool_call_data[delta.index][\"id\"] = delta.id\n+\n+                    if delta.function is not None:\n+                        if delta.function.name is not None:\n+                            tool_call_data[delta.index][\"name\"] += delta.function.name\n+                        if delta.function.arguments is not None:\n+                            tool_call_data[delta.index][\"arguments\"] += delta.function.arguments\n \n         # Convert accumulated tool call data into ToolCall objects\n         for call_data in tool_call_data.values():\n@@ -371,7 +376,8 @@ def _convert_streaming_chunks_to_chat_message(\n                 tool_calls.append(ToolCall(id=call_data[\"id\"], tool_name=call_data[\"name\"], arguments=arguments))\n             except json.JSONDecodeError:\n                 logger.warning(\n-                    \"Skipping malformed tool call due to invalid JSON. Set `tools_strict=True` for valid JSON. \"\n+                    \"OpenAI returned a malformed JSON string for tool call arguments. This tool call \"\n+                    \"will be skipped. To always generate a valid JSON, set `tools_strict` to `True`. \"\n                     \"Tool call ID: {_id}, Tool name: {_name}, Arguments: {_arguments}\",\n                     _id=call_data[\"id\"],\n                     _name=call_data[\"name\"],\n@@ -386,7 +392,7 @@ def _convert_streaming_chunks_to_chat_message(\n             \"usage\": {},  # we don't have usage data for streaming responses\n         }\n \n-        return ChatMessage.from_assistant(text=text, tool_calls=tool_calls, meta=meta)\n+        return ChatMessage.from_assistant(text=text or None, tool_calls=tool_calls, meta=meta)\n \n     def _convert_chat_completion_to_chat_message(self, completion: ChatCompletion, choice: Choice) -> ChatMessage:\n         \"\"\"\n</patch_2>\n\n<developer_tests>\nExisting tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.\n\n## 1. haystack/components/generators/chat/openai.py - OpenAIChatGenerator::_convert_streaming_chunks_to_chat_message\n\nExample test (test/components/generators/chat/test_openai.py - TestOpenAIChatGenerator::test_convert_streaming_chunks_to_chat_message_tool_calls_in_any_chunk):\n```python\n    def test_convert_streaming_chunks_to_chat_message_tool_calls_in_any_chunk(self):\n        \"\"\"Test that tool calls can be found in any chunk of the streaming response.\"\"\"\n        component = OpenAIChatGenerator(api_key=Secret.from_token(\"test-api-key\"))\n\n        # Create a list of chunks where tool calls appear in different positions\n        chunks = [\n            # First chunk has no tool calls\n            StreamingChunk(\"Hello! Let me help you with that. \"),\n            # Second chunk has the first tool call\n            StreamingChunk(\"I'll check the weather. \"),\n            # Third chunk has no tool calls\n            StreamingChunk(\"Now, let me check another city. \"),\n            # Fourth chunk has another tool call\n            StreamingChunk(\"\"),\n        ]\n\n        # Add received_at to first chunk\n        chunks[0].meta[\"received_at\"] = \"2024-02-07T14:21:47.446186Z\"\n\n        # Add tool calls meta to second chunk\n        chunks[1].meta[\"tool_calls\"] = [\n            chat_completion_chunk.ChoiceDeltaToolCall(\n                index=0,\n                id=\"call_1\",\n                type=\"function\",\n                function=chat_completion_chunk.ChoiceDeltaToolCallFunction(\n                    name=\"get_weather\", arguments='{\"city\": \"London\"}'\n                ),\n            )\n        ]\n\n        # Add tool calls meta to fourth chunk\n        chunks[3].meta[\"tool_calls\"] = [\n            chat_completion_chunk.ChoiceDeltaToolCall(\n                index=0,  # Same index as first tool call since it's the same function\n                id=\"call_1\",  # Same ID as first tool call since it's the same function\n                type=\"function\",\n                function=chat_completion_chunk.ChoiceDeltaToolCallFunction(\n                    name=\"get_weather\", arguments='{\"city\": \"Paris\"}'\n                ),\n            )\n        ]\n\n        # Add required meta information to the last chunk\n        chunks[-1].meta.update({\"model\": \"gpt-4\", \"index\": 0, \"finish_reason\": \"tool_calls\"})\n\n        # Create the final ChatCompletionChunk that would be passed as the first parameter\n        final_chunk = ChatCompletionChunk(\n            id=\"chatcmpl-123\",\n            model=\"gpt-4\",\n            object=\"chat.completion.chunk\",\n            created=1234567890,\n            choices=[\n                chat_completion_chunk.Choice(\n                    index=0,\n                    finish_reason=\"tool_calls\",\n                    delta=chat_completion_chunk.ChoiceDelta(\n                        tool_calls=[\n                            chat_completion_chunk.ChoiceDeltaToolCall(\n                                index=0,\n    ...\n```\n\nCall trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):\n```\nFile test/components/generators/chat/test_openai.py, line 647, in TestOpenAIChatGenerator::test_convert_streaming_chunks_to_chat_message_tool_calls_in_any_chunk\n    result = component._convert_streaming_chunks_to_chat_message(final_chunk, chunks)\nFile haystack/components/generators/chat/openai.py, line 340, in OpenAIChatGenerator::_convert_streaming_chunks_to_chat_message\n```\n\n## 2. haystack/components/generators/chat/openai.py - OpenAIChatGenerator::run\n\nExample test (test/components/generators/chat/test_openai.py - TestOpenAIChatGenerator::test_run_with_params_streaming):\n```python\n    def test_run_with_params_streaming(self, chat_messages, openai_mock_chat_completion_chunk):\n        streaming_callback_called = False\n\n        def streaming_callback(chunk: StreamingChunk) -> None:\n            nonlocal streaming_callback_called\n            streaming_callback_called = True\n\n        component = OpenAIChatGenerator(\n            api_key=Secret.from_token(\"test-api-key\"), streaming_callback=streaming_callback\n        )\n        response = component.run(chat_messages)\n\n        # check we called the streaming callback\n        assert streaming_callback_called\n\n        # check that the component still returns the correct response\n        assert isinstance(response, dict)\n        assert \"replies\" in response\n        assert isinstance(response[\"replies\"], list)\n        assert len(response[\"replies\"]) == 1\n        assert [isinstance(reply, ChatMessage) for reply in response[\"replies\"]]\n        assert \"Hello\" in response[\"replies\"][0].text  # see openai_mock_chat_completion_chunk\n```\n\nCall trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):\n```\nFile test/components/generators/chat/test_openai.py, line 316, in TestOpenAIChatGenerator::test_run_with_params_streaming\n    response = component.run(chat_messages)\nFile haystack/components/generators/chat/openai.py, line 254, in OpenAIChatGenerator::run\n    completions = self._handle_stream_response(\nFile haystack/components/generators/chat/openai.py, line 323, in OpenAIChatGenerator::_handle_stream_response\n    return [self._convert_streaming_chunks_to_chat_message(chunk, chunks)]\nFile haystack/components/generators/chat/openai.py, line 340, in OpenAIChatGenerator::_convert_streaming_chunks_to_chat_message\n```\n\n</developer_tests>\n\n<rules>\n- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.\n- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.\n- Observe behavior through the project's public interface:\n  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).\n    Permitted: `assert config.get(\"timeout\") == 30`. Not permitted: `assert config._values[\"timeout\"] == 30`.\n  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.\n    Permitted: `monkeypatch.setattr(\"requests.get\", fake_get)`. Not permitted: `mock.patch(\"e2e.module.helper\", return_value=1)`.\n  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.\n    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.\n  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.\n- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.\n- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.\n</rules>\n\n<environment>\nYou work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.\n\n- /testbed: the repository before either patch. Do not modify it.\n- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.\n- /work: your working directory.\n- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as test/components/generators/chat/test_difftest.py (so the repository's conftest files apply), runs it with `python -m pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.\n</environment>\n\n<finishing>\nWhen /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:\n\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED\n\nIf you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:\n\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND\n\nYou cannot continue working after this command.\n</finishing>\n"
     },
     {
-      "role": "exit",
-      "content": "litellm.RateLimitError: RateLimitError: OpenAIException - {\n  \"error\": {\n    \"code\": \"organization_spend_limit_exceeded\",\n    \"message\": \"Your organization has reached its configured enforced spend limit. Update your limit at https://platform.openai.com/settings/organization/limits.\",\n    \"param\": null,\n    \"type\": \"insufficient_quota\"\n  }\n}",
+      "content": "I\u2019ll test the differences through `run`, using a mocked OpenAI stream so the real streaming converter is exercised without calling private methods. I\u2019ll record the analysis first, then verify the tests with `difftest`.\n",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "index": 0,
+          "function": {
+            "arguments": "{\"command\":\"mkdir -p /work && cat > /work/analysis.md <<'EOF'\\n# Behavioral analysis\\n\\nBoth patches group tool-call deltas by index and concatenate argument fragments. Those changes do not distinguish the patches.\\n\\nDifferences visible through the resulting ChatMessage:\\n\\n1. Tool-name fragments: Patch 1 replaces the accumulated name on each nonempty fragment, whereas Patch 2 concatenates fragments. A stream with name fragments `get_` and `weather`, and argument fragments forming one JSON object, reveals this difference. Nonempty message text isolates this from the empty-text difference.\\n2. Missing IDs: Patch 1 initializes the tool-call ID to None, whereas Patch 2 initializes it to the empty string. A tool call with no ID in any delta and valid JSON arguments exposes that difference. Separately, an explicit empty-string ID after a nonempty ID is ignored by Patch 1 but replaces the ID under Patch 2. These are related ID-retention differences; the tests will cover the missing-ID case.\\n3. Empty assistant text: Patch 1 passes an empty string to ChatMessage.from_assistant, whereas Patch 2 passes None. A tool-only stream exposes an empty text content versus absent text through the public ChatMessage.text property.\\n\\nPatch 2 also changes malformed-JSON warning wording. Both patches skip the malformed call; warning text is not needed to distinguish the functional differences above. Its explicit None checks versus truthiness checks make no other substantive difference for ordinary typed list/string delta fields (except the ID handling already described).\\n\\n# Target relationship and test approach\\n\\nOpenAIChatGenerator.run, when streaming is enabled, consumes the OpenAI stream and invokes the streaming-chunk converter. All tests use run and inspect public ChatMessage properties. This covers both run and _convert_streaming_chunks_to_chat_message without calling the private converter. Only the external OpenAI completion API will be replaced, using real SDK chunk objects and a mock with the SDK Stream specification. No Haystack implementation will be replaced or inspected.\\n\\nThree tests are planned: fragmented tool name, missing tool ID, and tool-only empty text. Their expected assertions will be validated under difftest before submission.\\nEOF\\npython - <<'PY'\\nimport inspect\\nfrom openai import Stream\\nfrom openai.resources.chat.completions import Completions\\nfrom haystack.components.generators.chat import OpenAIChatGenerator\\nfrom haystack.dataclasses import ChatMessage\\nprint(inspect.signature(OpenAIChatGenerator))\\nprint(inspect.signature(OpenAIChatGenerator.run))\\nprint(inspect.signature(ChatMessage.from_assistant))\\nprint(Stream, Completions)\\nPY\"}",
+            "name": "bash"
+          },
+          "id": "call_2a268c78856c4a3db215df2c52f99fae",
+          "type": "function"
+        }
+      ],
+      "function_call": null,
+      "reasoning_items": [
+        {
+          "type": "reasoning",
+          "id": "rs_0561a2de78795fc4006b3015678ca087d1b16726ddd53b4257",
+          "encrypted_content": "gAAAAABrMBVn7N7eTfE_xXlMIo_DudGFsSaDBoAH13zVj9FD4Vt7y6hY5QDtK3z8aylY5r94Rmq2FLzK67Qd42shxC4cOrFDPwguTGa62lwjWOxq4ca6LfhwXDOOD7b4jPLFWc_Fjno50THFPhcZfMW8juKxrAgzl_nzYnpy9A5pKN-cSUQbPQ4xgk81xodMCY8PQwRjWEjARG90yoJgba87tvPnligk5BveX_3rLeoJP4d8hyuC-RfKnnMDlAUXqSfzV7AI4NNc4xXjwbLLuNd9bbBakUrDBedPSwZ7_p1OiTf0-B6LvvZtAuHjJcGd8Pq5EoH7i_U0OZ5m3yjP2fMCVUGc7RIM_xsrvju2zuSXMeZ8mUBy7PJrRbd8ibUmpLmI61msSI6M32WcoIbN-VT3P-sydx_cO_Q16TKtv0t2R4gf_sKSCyc7__lSnKYupmCyLfshOxd7FNMNsvuqCd39srPtZa2MrPI-b6moVnl5TnjOB2aeIwRAE8oUGJbZYW42ZkXvhvoZc9s4GWhldCLTgnhP1a1rA2aqCkR1yhEe4eaM4iq7Du_iWTGKjITrDNy2LDgqZJh6SUr9wfSdR4GiI_Vkpf8fsQvHmyUs0CULioOzI5z6mCiwxZy7GJAr3Lp4CniVOWjlEX4nzkigugohFAd4bHuUP11SS7piR3DeYM6fyemc0wnuHUZP5brOOPPBlP5rmDl1qCagUASOTmcocQQw04XLHjN_n_rK9mbI0dpCK5DmgcWJENfXUu1F3WR7hAkSNEyG5SBYj-6NUC7hjrNSM7l4-EexqM4WBCoq1gWGmq5QT20f3RTyHNrG6mpnaOpD1Kgb7omT0NfqSNtc0iOGIud50LzxmQKqCQrbh1WJqvXIYzZ0djILYUUX81UGH-BnMQpUBZqSgW2ZUo7vs6ciOo_lytUbRQU3c4e-xZNwkJ1sb9Cxc71bGp2Px99b3h03Xye9ZUUbiVaiSC855cYGFBNf3j7Z0ZMFCAIZTavrJl7Y4a2s9Yx0z_qBNym-1EPqxoACXtx1J_fQqN40XPEsvaGSmL-qjLBHz8GYuvNV1XzEePTnK-zhC-hsKPohfMKO-GBxPunJSmf9yKmfot5_OcNZ8PnzfsDDouoZPVd14j3RlncM6Zjq4NGpqr8RIFzCnzKQbXZHm03KUFubuzzM2nr0I5LHmc4RF00ZkX-awawFf6TYIrmc040yFvC2E1cDfiblONKEHoULlNeLLUB0k5SaIoCD3WSOkhX465xK9gEYCl8UEr3HtSyggklqbMWFeS40c7A4dE_g-RXgK95o5w41yEtgtW1WpNeMrW2gzg_iFhEAgZUxe0CIkDMBWp3ZqiKu0g9Hajrwb5GEi40Gvlf70T6z9LbQnBsjk7maEan0pIwDcn1-Q0FaIKMrnzJ_BiG3KrWCc5gAeuAGv3nsxIoN9G_ddlZXlKNUUTEGTxU1GD6z7WTJWA2sbbqDFXXINWzrza5CZmRzGu2A46_v_NqKjCE8Z9srDNUZqMwXBleY47I1EHnX3XFHAaclPaJdkXCOCn1NVaGJdnSI7eqXrpvA1GtYwctKfCkk9oq5tskGwMZwiSe02ojIReeVx7a1tTtZXZj3r-Vfrb2fLMkPptxDBH_mf-HzrrFfEdoXVEGkwpdxXmnmIrBkhGVQzCgZu3M5qnMT0VfWkhQq_Q3RsOk807KzdscFQFh2OVG58ACMgI6PR3vWPTT4oVYPHmqImR7wjteb7YZ0HZFd5bzjpS8a2Czgw221A015r0bhuTasa23oclTDzHA5fUavmlCnnZAFBDHdaqnwgV5mJpa4Y5RggdPAiiF41nBDc83Eag-1N4DIQ_GmtJbwImW88MlLoB1Im2_WrbjIiviHx0NhYzaqJjbGBSD-ZdiNU8PgROxyVyUzSM7f-ZhfEX8txtv3dcpG_DVkRlApYaZnyIk6YMR4_zBVgIn9kuv2Y1QyyugyhmCsEnoUxZF1xS9tewgw96-CjMQI1sByxVjDmNftpCPusWiby39JcyXB3I1exRDPT3Z0QYcIrDVMe-Ntm5Y7NfDxTvr45x41UoCNwEELEGoE3cHV7nay95QKFdZ03a0fVCSVcQ8nRkxQnfwDHT7Bgt8MRx8kg59oe-qQXoJARNNRCdGC_z6yt2wKHV-4K5TMsw-UamwYSCgkw_tiGKGRpq9mhwaXaYl7-Ywo3bUJXhze8ZeLTLX_ugbTiXUTThCl_bMuFyZ2iGtvLK9sbI_IbcO0cMlFxZjKyZjBIYWhX72PO20YaE_lZXMjy1k3X3WXCOaBeDSIGItezaYQz51FuipSzz9g_jxnaaRIeKOZH0WW4I2JFpV4xEW7BLyaoHWYL2OkBeFpQWjAE3iFynsE7qzSVVQOmeC93W5dQdD82qLZtKodUxfxipd8USdxu_n_2lE6FZ5mvTh_C2oPV5NozMGioCl8D20ESxHHi2yEHHx_Y7SmrVyazy2dwpSIgNhEgFAMvD52GLB6XIln6_oc2jjetPY06EQ_mslBuPAX1SObmvXtsZy50eZ6L3_WJTMJZe2UE0HLMyuTt2QKgxaG2wbh2oWVDeYfAHyi3ThZN5hFyiadOXPm2XiHV-eK3L1UImpQZhmNo6cgLWEm3OBqrF7DwJ9J8RpWiZFbtcWwIxtibNFNtYI1lolcTyOIefvanQtcEp-f2M1pMGgokOo76nn39hKTzUACB7P3QGPKkAylsZmECW2zTavCTOq2IkJ0KmyOhNrf2HaYzgjOlEWB2w1i5uNHgUY7AlZjYZPT9Ls8Tr4491cwPYyhX_JOx6B1hj_S6Uymr_DNbgusVEOkgaaoP3eqHmPe39-xo0EmYRJK1G9f0VHXNUhtrZ2gUrzZBSYcQdNrW3bWkMWRoSf5ovFpAqLQj0fxRNhMkmhM7EVu8oGr3J_hgp090N1YpXL_4nIZ9rWSWlkai_kII9VuH6_oSthhAbCANYZOBbGb5xGp3vNfppR62fUFZMPMck85ADN5Urt15dVQ_-JRWmcjTsQKEZvr6ZQhgVwCKnFoEY_-VOIcMJAVq8mM-KiEjFwM_IRWbTz6h0AnuBZX_X0ArxojIf8cQYoJQtK1NpccisGkrm1Mgmyib0HzsH6P3VNTnOJjrRhl6y9OprqI77AndSHAzl_BQ4BNLhjhqu1L6tyoz5lPpeFovlngjpxtXVMKTLo5FOWflnX8jZGvnnsjAhDFIisal9M1DGCuajUqDEBV1nKwSx7xxEpAddclgV8iV4tjrMvO_tuDIuWig0DF1XXrnwldSPLEOXszFTuu8vMfo0fizuOV7a9h3EAdw2Nzuict0SWA7ntswGD6pmh1qxCxR6bIZcohgShd2QwUEVbAJ8828miHJ_l-5iOdQaUJBke373wZ-AEVj3DjQV0zqHhBgYcr20aQ2AB2KoOzLyVGbtXLy_1XbVdothL23WxwlOEyRqHyotGSZ1kHMS49D8mUvuV4It48DXRbjx74M-73BLkqCuAz8vYHmohEh2UGB4hr_S97gdEJ3muczc0VGst-TZC_kUekmtOPwVsYxqLHcKDlO-27fUZNumtT-QpkWPnN8fprXjOlwQeW5rN45Us8tGV1mtE99EhUMzSCCOO-Zs7_pvIorxKUi4d5RQtAP29rrUsgw6D6vmmlhCj851NywHejEDka5_0jY9WgwCH926MDZs420-aCoUOyPFjvNBo2maGDhDHyJ3IadrwvfSy4Je_rMfDr5qidvilv7pkbDzCop3Z6T_uco6w6tWs2yc-Xgklq7AOoL9fcgw19PxHRgZeYynI9i5rWv7JPjERTRg==",
+          "summary": []
+        }
+      ],
+      "provider_specific_fields": {
+        "phase": "commentary",
+        "openai_responses_replay": {
+          "version": 1,
+          "items": [
+            {
+              "type": "reasoning",
+              "index": 0
+            },
+            {
+              "type": "message",
+              "parts": [
+                219
+              ],
+              "phase": "commentary"
+            },
+            {
+              "type": "function_call",
+              "index": 0
+            }
+          ],
+          "checksum": "4e221e576d0ae1a6882b7459a74ceb45b6ace2f82736b08429a1cfa7574b902d"
+        }
+      },
       "extra": {
-        "exit_status": "RateLimitError",
-        "submission": "",
-        "exception_str": "litellm.RateLimitError: RateLimitError: OpenAIException - {\n  \"error\": {\n    \"code\": \"organization_spend_limit_exceeded\",\n    \"message\": \"Your organization has reached its configured enforced spend limit. Update your limit at https://platform.openai.com/settings/organization/limits.\",\n    \"param\": null,\n    \"type\": \"insufficient_quota\"\n  }\n}",
-        "traceback": "Traceback (most recent call last):\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/custom_httpx/llm_http_handler.py\", line 3143, in response_api_handler\n    response = sync_httpx_client.post(\n               ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/custom_httpx/http_handler.py\", line 1721, in post\n    _raise_masked_sync_error(e, stream)\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/custom_httpx/http_handler.py\", line 586, in _raise_masked_sync_error\n    raise MaskedHTTPStatusError(e, message=_text, text=_text) from None\nlitellm.llms.custom_httpx.http_handler.MaskedHTTPStatusError: Client error '429 Too Many Requests' for url 'https://api.openai.com/v1/responses'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/responses/main.py\", line 1836, in responses\n    response = base_llm_http_handler.response_api_handler(\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/custom_httpx/llm_http_handler.py\", line 3150, in response_api_handler\n    raise self._handle_error(\n          ^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/custom_httpx/llm_http_handler.py\", line 6842, in _handle_error\n    provider_error: Final = provider_config.get_error_class(\n                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/base_llm/responses/transformation.py\", line 285, in get_error_class\n    raise BaseLLMException(\nlitellm.llms.base_llm.chat.transformation.BaseLLMException: {\n  \"error\": {\n    \"code\": \"organization_spend_limit_exceeded\",\n    \"message\": \"Your organization has reached its configured enforced spend limit. Update your limit at https://platform.openai.com/settings/organization/limits.\",\n    \"param\": null,\n    \"type\": \"insufficient_quota\"\n  }\n}\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/agents/default.py\", line 98, in run\n    self.step()\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/agents/default.py\", line 128, in step\n    return self.execute_actions(self.query())\n                                ^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/agents/default.py\", line 149, in query\n    message = self.model.query(self.messages)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/models/litellm_model.py\", line 82, in query\n    for attempt in retry(logger=logger, abort_exceptions=self.abort_exceptions):\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/tenacity/__init__.py\", line 514, in __iter__\n    do = self.iter(retry_state=retry_state)\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/tenacity/__init__.py\", line 440, in iter\n    result = action(retry_state)\n             ^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/tenacity/__init__.py\", line 482, in exc_check\n    retry_exc.reraise()\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/tenacity/__init__.py\", line 216, in reraise\n    raise self.last_attempt.result()\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/concurrent/futures/_base.py\", line 449, in result\n    return self.__get_result()\n           ^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/concurrent/futures/_base.py\", line 401, in __get_result\n    raise self._exception\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/models/litellm_model.py\", line 84, in query\n    response = self._query(self._prepare_messages_for_api(messages), **kwargs)\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/models/litellm_model.py\", line 66, in _query\n    return litellm.completion(\n           ^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/chat_completions/dispatch.py\", line 118, in completion\n    return _DISPATCH.run(\n           ^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/rust_bridge/dispatch.py\", line 72, in run\n    return python(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/utils.py\", line 2296, in wrapper\n    raise e\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/utils.py\", line 2147, in wrapper\n    result = original_function(*args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/main.py\", line 6676, in completion\n    raise exception_type(\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/main.py\", line 6391, in completion\n    return responses_api_bridge.completion(  # pyright: ignore[reportReturnType]  # bridge returns a coroutine on the acompletion path; awaited by the async caller\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/completion_extras/litellm_responses_transformation/handler.py\", line 205, in completion\n    result: Final = responses(\n                    ^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/responses/dispatch.py\", line 137, in responses\n    return _DISPATCH.run(\n           ^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/rust_bridge/dispatch.py\", line 72, in run\n    return python(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/utils.py\", line 2296, in wrapper\n    raise e\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/utils.py\", line 2147, in wrapper\n    result = original_function(*args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/responses/main.py\", line 1867, in responses\n    raise litellm.exception_type(\n          ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/litellm_core_utils/exception_mapping_utils.py\", line 2915, in exception_type\n    raise e  # it's already mapped\n    ^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/litellm_core_utils/exception_mapping_utils.py\", line 2660, in exception_type\n    _map_openai_exception(\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/litellm_core_utils/exception_mapping_utils.py\", line 543, in _map_openai_exception\n    raise RateLimitError(\nlitellm.exceptions.RateLimitError: litellm.RateLimitError: RateLimitError: OpenAIException - {\n  \"error\": {\n    \"code\": \"organization_spend_limit_exceeded\",\n    \"message\": \"Your organization has reached its configured enforced spend limit. Update your limit at https://platform.openai.com/settings/organization/limits.\",\n    \"param\": null,\n    \"type\": \"insufficient_quota\"\n  }\n}\n"
+        "actions": [
+          {
+            "command": "mkdir -p /work && cat > /work/analysis.md <<'EOF'\n# Behavioral analysis\n\nBoth patches group tool-call deltas by index and concatenate argument fragments. Those changes do not distinguish the patches.\n\nDifferences visible through the resulting ChatMessage:\n\n1. Tool-name fragments: Patch 1 replaces the accumulated name on each nonempty fragment, whereas Patch 2 concatenates fragments. A stream with name fragments `get_` and `weather`, and argument fragments forming one JSON object, reveals this difference. Nonempty message text isolates this from the empty-text difference.\n2. Missing IDs: Patch 1 initializes the tool-call ID to None, whereas Patch 2 initializes it to the empty string. A tool call with no ID in any delta and valid JSON arguments exposes that difference. Separately, an explicit empty-string ID after a nonempty ID is ignored by Patch 1 but replaces the ID under Patch 2. These are related ID-retention differences; the tests will cover the missing-ID case.\n3. Empty assistant text: Patch 1 passes an empty string to ChatMessage.from_assistant, whereas Patch 2 passes None. A tool-only stream exposes an empty text content versus absent text through the public ChatMessage.text property.\n\nPatch 2 also changes malformed-JSON warning wording. Both patches skip the malformed call; warning text is not needed to distinguish the functional differences above. Its explicit None checks versus truthiness checks make no other substantive difference for ordinary typed list/string delta fields (except the ID handling already described).\n\n# Target relationship and test approach\n\nOpenAIChatGenerator.run, when streaming is enabled, consumes the OpenAI stream and invokes the streaming-chunk converter. All tests use run and inspect public ChatMessage properties. This covers both run and _convert_streaming_chunks_to_chat_message without calling the private converter. Only the external OpenAI completion API will be replaced, using real SDK chunk objects and a mock with the SDK Stream specification. No Haystack implementation will be replaced or inspected.\n\nThree tests are planned: fragmented tool name, missing tool ID, and tool-only empty text. Their expected assertions will be validated under difftest before submission.\nEOF\npython - <<'PY'\nimport inspect\nfrom openai import Stream\nfrom openai.resources.chat.completions import Completions\nfrom haystack.components.generators.chat import OpenAIChatGenerator\nfrom haystack.dataclasses import ChatMessage\nprint(inspect.signature(OpenAIChatGenerator))\nprint(inspect.signature(OpenAIChatGenerator.run))\nprint(inspect.signature(ChatMessage.from_assistant))\nprint(Stream, Completions)\nPY",
+            "tool_call_id": "call_2a268c78856c4a3db215df2c52f99fae"
+          }
+        ],
+        "response": {
+          "id": "resp_0561a2de78795fc4006b301564ef0087d1bc624db64c7681a2",
+          "created": 1798313316,
+          "model": "gpt-6.1-sol",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "index": 0,
+              "message": {
+                "content": "I\u2019ll test the differences through `run`, using a mocked OpenAI stream so the real streaming converter is exercised without calling private methods. I\u2019ll record the analysis first, then verify the tests with `difftest`.\n",
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"command\":\"mkdir -p /work && cat > /work/analysis.md <<'EOF'\\n# Behavioral analysis\\n\\nBoth patches group tool-call deltas by index and concatenate argument fragments. Those changes do not distinguish the patches.\\n\\nDifferences visible through the resulting ChatMessage:\\n\\n1. Tool-name fragments: Patch 1 replaces the accumulated name on each nonempty fragment, whereas Patch 2 concatenates fragments. A stream with name fragments `get_` and `weather`, and argument fragments forming one JSON object, reveals this difference. Nonempty message text isolates this from the empty-text difference.\\n2. Missing IDs: Patch 1 initializes the tool-call ID to None, whereas Patch 2 initializes it to the empty string. A tool call with no ID in any delta and valid JSON arguments exposes that difference. Separately, an explicit empty-string ID after a nonempty ID is ignored by Patch 1 but replaces the ID under Patch 2. These are related ID-retention differences; the tests will cover the missing-ID case.\\n3. Empty assistant text: Patch 1 passes an empty string to ChatMessage.from_assistant, whereas Patch 2 passes None. A tool-only stream exposes an empty text content versus absent text through the public ChatMessage.text property.\\n\\nPatch 2 also changes malformed-JSON warning wording. Both patches skip the malformed call; warning text is not needed to distinguish the functional differences above. Its explicit None checks versus truthiness checks make no other substantive difference for ordinary typed list/string delta fields (except the ID handling already described).\\n\\n# Target relationship and test approach\\n\\nOpenAIChatGenerator.run, when streaming is enabled, consumes the OpenAI stream and invokes the streaming-chunk converter. All tests use run and inspect public ChatMessage properties. This covers both run and _convert_streaming_chunks_to_chat_message without calling the private converter. Only the external OpenAI completion API will be replaced, using real SDK chunk objects and a mock with the SDK Stream specification. No Haystack implementation will be replaced or inspected.\\n\\nThree tests are planned: fragmented tool name, missing tool ID, and tool-only empty text. Their expected assertions will be validated under difftest before submission.\\nEOF\\npython - <<'PY'\\nimport inspect\\nfrom openai import Stream\\nfrom openai.resources.chat.completions import Completions\\nfrom haystack.components.generators.chat import OpenAIChatGenerator\\nfrom haystack.dataclasses import ChatMessage\\nprint(inspect.signature(OpenAIChatGenerator))\\nprint(inspect.signature(OpenAIChatGenerator.run))\\nprint(inspect.signature(ChatMessage.from_assistant))\\nprint(Stream, Completions)\\nPY\"}",
+                      "name": "bash"
+                    },
+                    "id": "call_2a268c78856c4a3db215df2c52f99fae",
+                    "type": "function"
+                  }
+                ],
+                "function_call": null,
+                "reasoning_items": [
+                  {
+                    "type": "reasoning",
+                    "id": "rs_0561a2de78795fc4006b3015678ca087d1b16726ddd53b4257",
+                    "encrypted_content": "gAAAAABrMBVn7N7eTfE_xXlMIo_DudGFsSaDBoAH13zVj9FD4Vt7y6hY5QDtK3z8aylY5r94Rmq2FLzK67Qd42shxC4cOrFDPwguTGa62lwjWOxq4ca6LfhwXDOOD7b4jPLFWc_Fjno50THFPhcZfMW8juKxrAgzl_nzYnpy9A5pKN-cSUQbPQ4xgk81xodMCY8PQwRjWEjARG90yoJgba87tvPnligk5BveX_3rLeoJP4d8hyuC-RfKnnMDlAUXqSfzV7AI4NNc4xXjwbLLuNd9bbBakUrDBedPSwZ7_p1OiTf0-B6LvvZtAuHjJcGd8Pq5EoH7i_U0OZ5m3yjP2fMCVUGc7RIM_xsrvju2zuSXMeZ8mUBy7PJrRbd8ibUmpLmI61msSI6M32WcoIbN-VT3P-sydx_cO_Q16TKtv0t2R4gf_sKSCyc7__lSnKYupmCyLfshOxd7FNMNsvuqCd39srPtZa2MrPI-b6moVnl5TnjOB2aeIwRAE8oUGJbZYW42ZkXvhvoZc9s4GWhldCLTgnhP1a1rA2aqCkR1yhEe4eaM4iq7Du_iWTGKjITrDNy2LDgqZJh6SUr9wfSdR4GiI_Vkpf8fsQvHmyUs0CULioOzI5z6mCiwxZy7GJAr3Lp4CniVOWjlEX4nzkigugohFAd4bHuUP11SS7piR3DeYM6fyemc0wnuHUZP5brOOPPBlP5rmDl1qCagUASOTmcocQQw04XLHjN_n_rK9mbI0dpCK5DmgcWJENfXUu1F3WR7hAkSNEyG5SBYj-6NUC7hjrNSM7l4-EexqM4WBCoq1gWGmq5QT20f3RTyHNrG6mpnaOpD1Kgb7omT0NfqSNtc0iOGIud50LzxmQKqCQrbh1WJqvXIYzZ0djILYUUX81UGH-BnMQpUBZqSgW2ZUo7vs6ciOo_lytUbRQU3c4e-xZNwkJ1sb9Cxc71bGp2Px99b3h03Xye9ZUUbiVaiSC855cYGFBNf3j7Z0ZMFCAIZTavrJl7Y4a2s9Yx0z_qBNym-1EPqxoACXtx1J_fQqN40XPEsvaGSmL-qjLBHz8GYuvNV1XzEePTnK-zhC-hsKPohfMKO-GBxPunJSmf9yKmfot5_OcNZ8PnzfsDDouoZPVd14j3RlncM6Zjq4NGpqr8RIFzCnzKQbXZHm03KUFubuzzM2nr0I5LHmc4RF00ZkX-awawFf6TYIrmc040yFvC2E1cDfiblONKEHoULlNeLLUB0k5SaIoCD3WSOkhX465xK9gEYCl8UEr3HtSyggklqbMWFeS40c7A4dE_g-RXgK95o5w41yEtgtW1WpNeMrW2gzg_iFhEAgZUxe0CIkDMBWp3ZqiKu0g9Hajrwb5GEi40Gvlf70T6z9LbQnBsjk7maEan0pIwDcn1-Q0FaIKMrnzJ_BiG3KrWCc5gAeuAGv3nsxIoN9G_ddlZXlKNUUTEGTxU1GD6z7WTJWA2sbbqDFXXINWzrza5CZmRzGu2A46_v_NqKjCE8Z9srDNUZqMwXBleY47I1EHnX3XFHAaclPaJdkXCOCn1NVaGJdnSI7eqXrpvA1GtYwctKfCkk9oq5tskGwMZwiSe02ojIReeVx7a1tTtZXZj3r-Vfrb2fLMkPptxDBH_mf-HzrrFfEdoXVEGkwpdxXmnmIrBkhGVQzCgZu3M5qnMT0VfWkhQq_Q3RsOk807KzdscFQFh2OVG58ACMgI6PR3vWPTT4oVYPHmqImR7wjteb7YZ0HZFd5bzjpS8a2Czgw221A015r0bhuTasa23oclTDzHA5fUavmlCnnZAFBDHdaqnwgV5mJpa4Y5RggdPAiiF41nBDc83Eag-1N4DIQ_GmtJbwImW88MlLoB1Im2_WrbjIiviHx0NhYzaqJjbGBSD-ZdiNU8PgROxyVyUzSM7f-ZhfEX8txtv3dcpG_DVkRlApYaZnyIk6YMR4_zBVgIn9kuv2Y1QyyugyhmCsEnoUxZF1xS9tewgw96-CjMQI1sByxVjDmNftpCPusWiby39JcyXB3I1exRDPT3Z0QYcIrDVMe-Ntm5Y7NfDxTvr45x41UoCNwEELEGoE3cHV7nay95QKFdZ03a0fVCSVcQ8nRkxQnfwDHT7Bgt8MRx8kg59oe-qQXoJARNNRCdGC_z6yt2wKHV-4K5TMsw-UamwYSCgkw_tiGKGRpq9mhwaXaYl7-Ywo3bUJXhze8ZeLTLX_ugbTiXUTThCl_bMuFyZ2iGtvLK9sbI_IbcO0cMlFxZjKyZjBIYWhX72PO20YaE_lZXMjy1k3X3WXCOaBeDSIGItezaYQz51FuipSzz9g_jxnaaRIeKOZH0WW4I2JFpV4xEW7BLyaoHWYL2OkBeFpQWjAE3iFynsE7qzSVVQOmeC93W5dQdD82qLZtKodUxfxipd8USdxu_n_2lE6FZ5mvTh_C2oPV5NozMGioCl8D20ESxHHi2yEHHx_Y7SmrVyazy2dwpSIgNhEgFAMvD52GLB6XIln6_oc2jjetPY06EQ_mslBuPAX1SObmvXtsZy50eZ6L3_WJTMJZe2UE0HLMyuTt2QKgxaG2wbh2oWVDeYfAHyi3ThZN5hFyiadOXPm2XiHV-eK3L1UImpQZhmNo6cgLWEm3OBqrF7DwJ9J8RpWiZFbtcWwIxtibNFNtYI1lolcTyOIefvanQtcEp-f2M1pMGgokOo76nn39hKTzUACB7P3QGPKkAylsZmECW2zTavCTOq2IkJ0KmyOhNrf2HaYzgjOlEWB2w1i5uNHgUY7AlZjYZPT9Ls8Tr4491cwPYyhX_JOx6B1hj_S6Uymr_DNbgusVEOkgaaoP3eqHmPe39-xo0EmYRJK1G9f0VHXNUhtrZ2gUrzZBSYcQdNrW3bWkMWRoSf5ovFpAqLQj0fxRNhMkmhM7EVu8oGr3J_hgp090N1YpXL_4nIZ9rWSWlkai_kII9VuH6_oSthhAbCANYZOBbGb5xGp3vNfppR62fUFZMPMck85ADN5Urt15dVQ_-JRWmcjTsQKEZvr6ZQhgVwCKnFoEY_-VOIcMJAVq8mM-KiEjFwM_IRWbTz6h0AnuBZX_X0ArxojIf8cQYoJQtK1NpccisGkrm1Mgmyib0HzsH6P3VNTnOJjrRhl6y9OprqI77AndSHAzl_BQ4BNLhjhqu1L6tyoz5lPpeFovlngjpxtXVMKTLo5FOWflnX8jZGvnnsjAhDFIisal9M1DGCuajUqDEBV1nKwSx7xxEpAddclgV8iV4tjrMvO_tuDIuWig0DF1XXrnwldSPLEOXszFTuu8vMfo0fizuOV7a9h3EAdw2Nzuict0SWA7ntswGD6pmh1qxCxR6bIZcohgShd2QwUEVbAJ8828miHJ_l-5iOdQaUJBke373wZ-AEVj3DjQV0zqHhBgYcr20aQ2AB2KoOzLyVGbtXLy_1XbVdothL23WxwlOEyRqHyotGSZ1kHMS49D8mUvuV4It48DXRbjx74M-73BLkqCuAz8vYHmohEh2UGB4hr_S97gdEJ3muczc0VGst-TZC_kUekmtOPwVsYxqLHcKDlO-27fUZNumtT-QpkWPnN8fprXjOlwQeW5rN45Us8tGV1mtE99EhUMzSCCOO-Zs7_pvIorxKUi4d5RQtAP29rrUsgw6D6vmmlhCj851NywHejEDka5_0jY9WgwCH926MDZs420-aCoUOyPFjvNBo2maGDhDHyJ3IadrwvfSy4Je_rMfDr5qidvilv7pkbDzCop3Z6T_uco6w6tWs2yc-Xgklq7AOoL9fcgw19PxHRgZeYynI9i5rWv7JPjERTRg==",
+                    "summary": []
+                  }
+                ],
+                "provider_specific_fields": {
+                  "phase": "commentary",
+                  "openai_responses_replay": {
+                    "version": 1,
+                    "items": [
+                      {
+                        "type": "reasoning",
+                        "index": 0
+                      },
+                      {
+                        "type": "message",
+                        "parts": [
+                          219
+                        ],
+                        "phase": "commentary"
+                      },
+                      {
+                        "type": "function_call",
+                        "index": 0
+                      }
+                    ],
+                    "checksum": "4e221e576d0ae1a6882b7459a74ceb45b6ace2f82736b08429a1cfa7574b902d"
+                  }
+                }
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 718,
+            "prompt_tokens": 3612,
+            "total_tokens": 4330,
+            "completion_tokens_details": {
+              "audio_tokens": null,
+              "reasoning_tokens": 97,
+              "text_tokens": null,
+              "image_tokens": null
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": null,
+              "cache_write_tokens": 3609,
+              "cached_tokens": 0,
+              "image_tokens": null,
+              "text_tokens": null,
+              "video_tokens": null,
+              "initial_prompt_tokens": null,
+              "cache_creation_tokens": 3609,
+              "cache_creation_token_details": {
+                "ephemeral_5m_input_tokens": null,
+                "ephemeral_30m_input_tokens": 3609,
+                "ephemeral_1h_input_tokens": null,
+                "ephemeral_12h_input_tokens": 0
+              }
+            }
+          },
+          "billing": {
+            "payer": "developer"
+          },
+          "frequency_penalty": 0.0,
+          "input_transformations": [],
+          "presence_penalty": 0.0,
+          "service_tier": "default"
+        },
+        "cost": 0.0162085,
+        "timestamp": 1798313329.9115257
+      }
+    },
+    {
+      "content": "<returncode>0</returncode>\n<output>\n(*args, **kwargs)\n(self, messages: List[haystack.dataclasses.chat_message.ChatMessage], streaming_callback: Optional[Callable[[haystack.dataclasses.streaming_chunk.StreamingChunk], NoneType]] = None, generation_kwargs: Optional[Dict[str, Any]] = None, *, tools: Optional[List[haystack.tools.tool.Tool]] = None, tools_strict: Optional[bool] = None)\n(text: Optional[str] = None, meta: Optional[Dict[str, Any]] = None, name: Optional[str] = None, tool_calls: Optional[List[haystack.dataclasses.chat_message.ToolCall]] = None) -> 'ChatMessage'\n<class 'openai.Stream'> <class 'openai.resources.chat.completions.completions.Completions'>\n</output>",
+      "extra": {
+        "raw_output": "(*args, **kwargs)\n(self, messages: List[haystack.dataclasses.chat_message.ChatMessage], streaming_callback: Optional[Callable[[haystack.dataclasses.streaming_chunk.StreamingChunk], NoneType]] = None, generation_kwargs: Optional[Dict[str, Any]] = None, *, tools: Optional[List[haystack.tools.tool.Tool]] = None, tools_strict: Optional[bool] = None)\n(text: Optional[str] = None, meta: Optional[Dict[str, Any]] = None, name: Optional[str] = None, tool_calls: Optional[List[haystack.dataclasses.chat_message.ToolCall]] = None) -> 'ChatMessage'\n<class 'openai.Stream'> <class 'openai.resources.chat.completions.completions.Completions'>\n",
+        "returncode": 0,
+        "timestamp": 1798313338.0378866,
+        "exception_info": ""
+      },
+      "tool_call_id": "call_2a268c78856c4a3db215df2c52f99fae",
+      "role": "tool"
+    },
+    {
+      "content": "The patches differ in tool-name assembly, missing tool-call IDs, and empty assistant text. I\u2019ll use three separate stream inputs to observe those differences through the public API before adding assertions.\n",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "index": 0,
+          "function": {
+            "arguments": "{\"command\":\"cat > /work/test_diff.py <<'EOF'\\n\\\"\\\"\\\"Public streaming API tests covering the streaming-chunk converter as well.\\\"\\\"\\\"\\nfrom unittest.mock import MagicMock, patch\\n\\nfrom openai import Stream\\nfrom openai.types.chat import ChatCompletionChunk\\n\\nfrom haystack.components.generators.chat import OpenAIChatGenerator\\nfrom haystack.dataclasses import ChatMessage\\nfrom haystack.utils import Secret\\n\\n\\ndef stream_reply(deltas):\\n    chunks = [\\n        ChatCompletionChunk(\\n            id=\\\"chatcmpl-fixed\\\",\\n            created=1234567890,\\n            model=\\\"gpt-4\\\",\\n            object=\\\"chat.completion.chunk\\\",\\n            choices=[{\\n                \\\"index\\\": 0,\\n                \\\"delta\\\": delta,\\n                \\\"finish_reason\\\": \\\"tool_calls\\\" if index == len(deltas) - 1 else None,\\n            }],\\n        )\\n        for index, delta in enumerate(deltas)\\n    ]\\n    stream = MagicMock(spec=Stream)\\n    stream.__iter__.return_value = iter(chunks)\\n    with patch(\\\"openai.resources.chat.completions.Completions.create\\\", return_value=stream):\\n        generator = OpenAIChatGenerator(\\n            api_key=Secret.from_token(\\\"test-api-key\\\"),\\n            streaming_callback=lambda chunk: None,\\n        )\\n        return generator.run([ChatMessage.from_user(\\\"Check the weather\\\")])[\\\"replies\\\"][0]\\n\\n\\ndef test_run_convert_streaming_chunks_to_chat_message_fragmented_name():\\n    \\\"\\\"\\\"Distinguish concatenated tool-name fragments from last-fragment replacement.\\\"\\\"\\\"\\n    reply = stream_reply([\\n        {\\\"content\\\": \\\"Checking.\\\", \\\"tool_calls\\\": [{\\n            \\\"index\\\": 0, \\\"id\\\": \\\"call_weather\\\", \\\"type\\\": \\\"function\\\",\\n            \\\"function\\\": {\\\"name\\\": \\\"get_\\\", \\\"arguments\\\": '{\\\"city\\\":'},\\n        }]},\\n        {\\\"tool_calls\\\": [{\\n            \\\"index\\\": 0,\\n            \\\"function\\\": {\\\"name\\\": \\\"weather\\\", \\\"arguments\\\": '\\\"Paris\\\"}'},\\n        }]},\\n    ])\\n    raise RuntimeError(repr(reply.tool_calls[0].tool_name))\\n\\n\\ndef test_run_convert_streaming_chunks_to_chat_message_missing_id():\\n    \\\"\\\"\\\"Distinguish None from an empty string when no tool-call ID arrives.\\\"\\\"\\\"\\n    reply = stream_reply([\\n        {\\\"content\\\": \\\"Checking.\\\", \\\"tool_calls\\\": [{\\n            \\\"index\\\": 0, \\\"type\\\": \\\"function\\\",\\n            \\\"function\\\": {\\\"name\\\": \\\"get_weather\\\", \\\"arguments\\\": '{\\\"city\\\":\\\"Paris\\\"}'},\\n        }]},\\n    ])\\n    raise RuntimeError(repr(reply.tool_calls[0].id))\\n\\n\\ndef test_run_convert_streaming_chunks_to_chat_message_tool_only_text():\\n    \\\"\\\"\\\"Distinguish empty text from absent text in a tool-only response.\\\"\\\"\\\"\\n    reply = stream_reply([\\n        {\\\"tool_calls\\\": [{\\n            \\\"index\\\": 0, \\\"id\\\": \\\"call_weather\\\", \\\"type\\\": \\\"function\\\",\\n            \\\"function\\\": {\\\"name\\\": \\\"get_weather\\\", \\\"arguments\\\": '{\\\"city\\\":\\\"Paris\\\"}'},\\n        }]},\\n    ])\\n    raise RuntimeError(repr(reply.text))\\nEOF\\ndifftest /work/test_diff.py\",\"\":\"\"}",
+            "name": "bash"
+          },
+          "id": "call_33TMvotaDg46xeiWFKGcMex7",
+          "type": "function"
+        }
+      ],
+      "function_call": null,
+      "reasoning_items": [
+        {
+          "type": "reasoning",
+          "id": "rs_0561a2de78795fc4006b30157b4c2087d1b955ac980b313b85",
+          "encrypted_content": "gAAAAABrMBWKJU7SvVcTe6scurh07WHZA4uEEDshqpBpD2erS_n6w7YhTKXnKvuMJlP4DXrCEvnisdZ75l8PcYCyDHu3Bo7c4fnMIhksQP7PxL9PLbQUMH7cbj_Se8dqBsp5ZbQuNpvYYC4fsjyOmP7daR5Ydu0yt9ewOavGsoj4piFV_I4slwxYuBmeGtoPzlUwKy-pqwzBzNkqNsf68a9o_lmO8vkl5FgzvkIsOBHVlzV2TFwLZius27UGgEDUovMAJ6vl6cX14Px3fSc6ILHLKcaFq4Qh5YfqshBVqckMqh4UI2gzqINAIA37JyEdBqn6O1Vn9roUZtVWki57w3SHpazz3SpDuj2RbZQYqOqkd2mxznv_rh1QwXa39eWGzo38Yzu5Nka-LdXc33_NcK6l0UTXFdVkKX27ftwEt8cjcwh1LwXHVgtmMuvCapqdS4TekUIzpSaAlJbC1US-l5M0C2h3xuJAzomfOHeUuN0i_FFpjMbew-ZOduVO8Jox7aB5vYD9YpLNIbHjhTSTb1VXbmMRmBdPy_CD3wWbngSnPBwPw99RtjragKOB-Qsl62gdwBGLlO6KlxOLeAiEhnRQqn15xvwBC1vkDRYbWdiByfNbEcORAqzB0mDOGNhGRrajzT5fYf5mAaGkjGOzJ5EJmhuJu1-FOMZ9ibqVV13aMiekj45KJWuUmwunX4Te6-R4L5nQzWairJAcpx1fnJSjy3Q3yy_I1jaW3Ti4HFIpUDN4XEoY0Wzqr4iqMJsDaTPXCaDBL-tQcQ5zWaz0sVQ6qzjj5kwB4ywrA1sXNwjf_rkxH2UvaY58UJfXwbxg-ZCxOFT6uoJ_sEo6WrrjPi5nlIbXSdsPN8OIp90jViILt4u94v9SUJVi8yyQGbaDNHaHQ6zQQolCgMsg32GD-VPlPPYpB2R4epxYn52Iel-U_RGzoUY-g1YZsT_GIxi40jPkBpWnfGHUXYQr76hSmx-n9RJ3g3H2F0OgCLuxJ57GKFoIKqnRHKMy4SzZtWALj-Sp6Fjo21SRr7yvfnI7WxrTYb1gA-ZNb4LO4vJSnuWSad7K3GmD581K6hZNw0iGQ8lbJ-4Bm1Jtpdi8KBWQmWnvmn94PUMpCTj-lYahejuM_59F6IEdhtTiOX6ZT5mpUA8M1EeTy30dfP3UPz18d4hDbaSxvCK_xwXT-_ZiN8AVK5jRSd9BCW-JJcnuwSdnDjYstTqSCgDCg3ZD7yDSDF6MGgQYr7k4gdf2_je0XTMYTCaiQP8MXXWB5Q9yiiPhDubpFR1Yf0SlqKOSWF37RJuxg9EgsdSjkvgHmnIDrLoCIKppxuritEA2ECqPlUpA-_JJwaiGF5yYmweZxlCNf0F3vsHliWKZ6_idNFkTIJmfhB8L9LrxP-WyiePYylWT1nNcmmYduF8gVc4ulwQdKKTRaCeNn_SzLtkeVhZxsWR_6mPGeg08634mYyeSDsza4VvlefzMtazAFZ5mFjlktnKVYIPsP2UfFi6U1BNXHi7Mdjj5lOjqjl6YqJimUvq95fB5iwAPQsM6NGKuYrHuedXy7_Jpao5GG3IoKy2C9ULWX70PCAgNkmCBxjODl4dn9PwzIAHeYxx4vnb--_uNzCJIFGHAPOTdsVARZVFUdtdiCqoY2FkR83QF2UqKDEceJxfMQAHrPaT87ObMrHTMESPYhuXxY6jxANy7xjMEC0qEW1rGqMGCpwK0ZjwPUN2vlZEqoB7qBsmtxaKjMAQ3_pGepwCDZuPJxJZQgH7FOJa87Ug9Q-GqH516dnJaPv_IpIk0dkJbU1Roz06u7T5NlTbonBux_skXM_OlPeDHr2Cm2fxq87cllF55LZDrpXVP1wtCyJyylDFhmGwNZg0--FIZ0KexnseQWu5dJt0d3Y5WGAiowZ2TfbUdSba1n9mDxKpvRIJL2NUvLCN4BVQvsHqgjhfY6-b94L4xKzUxdNV87ud1_m3POTDKnzz8-6kvG9uNVn-e2hXCDQ3iLjWjRyuu7k2QqL8qPehymZSKlHcJXMDqXWeaTDV3tg9dUQpIbc7iLHAk5zUiQyRpLWNewJ6ocdXKb7Bw-UyzIrKo2IHFZjhggSt8T6lBlWIm4_TMG0lAhZU0mFKTztoYP7gWA0JPRADcv6RbI9sRKO2B2mkmT1HpI3zu_q3xjblh9Eei9JUPcWotttRi6F-55vtla9GraQrt29PKqHIx20aY7J4WvuaXqUVMtxIzaXLiDdsAoEBMKYT45aescaOBboBu8fc6PHkNsw1ofTNx0JwenOb21M0F_j_AbmOPJ54uXxVc1T_Tj3VVWhxm-hjqk44QrQr96s2fA90QaXWZt_oD9zGzwIk0r_anOKoh5o0GDGL6HrAFxZ_KxiHS168KvMcQXK5Yqc1P7nZ8kZAYrf66nC67-jeevdRqzvgv1jhzuyqOhJbdK1RyYNlIC-D1_5hFigP9HUdwcT7XiUGfKYtt76_oPPOTReQ-BA7U9S-VERMJGA7a1ss-LjlerbpJaLfHZT3hzQOWhMb36RKTqug6ZrTS5haADlYvZqUTKqKEZgCEJQ13G3zvPZviJX1MMEO1I9Ws795hsr-8MOAtsAUM91sBoEpDB42d5CJ9L2txU4k7IgFaOClhB3btVV3NCJQgACk46jhmrH60q8GWNuNiZyxFhC_n6iJO21YY9AiDmUngKq-hJJMSfRmAD0NNuApG8z1WfyRs2Imx4MIQpuAjbWN0edovx6-cqdTTUm11JFPwm1IMy7nzMgXJ_GzGLN_1y5Q2jWwI59_fMG-y-6qu2ECLlBr7x7VkGepDQ7nl1Rsvux-kBqkiR1csKijzAptifg19lffJ_WQ_-J46-wYNk3j1hUwgcNplqMhfSj73_czD0YCEkInmfSJN1R5xn-lMMjgogNIlRu3cJU4wmrL1kkaxOcJFrVkUQGCRDVGFsh4cR1cZeGrNaFNkGrOHjaJadatD5T-G4_7EGg1Ulou-4BgOHXWNhOefWC98aYjsVjtHkXaiXsKsz_7SwYbHNwvhjRiMASHhKb5Gne96So_bTKH-LaeWLfBtQqcHQSHJ_XRWvM_kg5jGj-OCIUucUuELcSX6IfZWBzTJhpOa2t_64mR1ehb4EMG4RhkK8JaVKJN3ZFAsRBcrVftPpH8lzSA0yFE89B2aR13Cay6CFGS675Gv0VqA0Ot1CvvqOrjKZmMM4NtV5yMduOTr1mu8UhZThTK_trsk_DVDVKvf5GKu8y9pcLJ_dorgJPos3UfQOtBRC3vPPwvdDQ-yU70Wtt6ZAO6Okc7t1xRXpBpss1Ks7C9u3kRPlzzL4aV170ydsLT6RDwgmpWdW9PD0bDDthMJGJDP7MjUC4GcTVSVHEE1WcHLs94PNa4l75kXwa7eBkyP-tE7uW70Wac42huDTRdzaBX2zbTSi50zaf7QUUI_ZUWvsbJergf37skPvYWd97LKcOWV1CjSdPwpdPSbpzsbAFhkgnH42NBByVEPkiVd3mBJjpOpOcp3FOGFsxcC-D-dknV05FxXhQxi6QbmjabtsrXNlHvPX98Wbvrn9dcAeq67ooprz9cBjP_yb2r_Vvk_h5TYY9LQE9CHHqOU_9UDI4L02YBS691x9TKOaT_n6ufApHqVaFoVSRA1-DmoikqXEAFo_EqVcL5Z1R61hUNM3zZpLb5-zHYkEC4wrpQ9yu7TULTBaHmnN4CZIFCMxv_QEc2jzkOqGx_JN184G3Y0TenXEOzLzXB7_0stZNazmxgZiCJ69Z9YgoM9KAIDYx-HYKRZ9vv82HdEi79hLPkhSeWN_KPen2hZfLWthqeZHQ9PglKPdxAHJRp0mpfRReZ9f2yPUZk-T_zY1XiKK3u7xJxk0tDsgN-yj_TCPAO4AP7qGd7vKS4tcPk2glEat7-l0WajMAw_srrdGWj1ypKWIfPU4FbRfWF1uFUYPBnC-YY3PG_Z8P8rp66LJtwB4yWdgfR93RMjL6PSWT8ZxZJDxzKcv5jpMyFL207v6j0X-Ah1cBUcjTVRqqVBbfSl76rA4J21P1JHhVqRL7qCT6NvTngChevHB6YxHQNafi2POuegzGcVERuB6nKnJtasXYHyJxlbEyu9K5x96RtHen4N0hhvDcaRqrfka6fifG9QOrMaqEiQ2_c1umJj9ZO4EOuZWbG5ExOaMvI92USf24qunwhvotGjhn4j6-kO9WNVQ2fgjWUf7Bgfweas9FBEdNz_HTMdHy2XKEG39l2-4VCCTulq_ZcEX39vdMpk-njfggBrFvpZYuBwFjJV5fuQenfycAJnFjXTCaCxNkTW3tbiSFlXYS7s_j4iMdzg8h9ZArNkjmirT2n4tiX7ZXsBFdXFUtZD2cOHdZagG6Evh7eUB6SN8KDVR4twrqfsiGCXuWYmvMdlJIwpDWPT--SGAE8sbb5aiOFGdsmtZzUn4quGa0Kme68zoQDoqHFhEVwFnOcEVu9rMrCeFPypt3Suj5LcMCalIgdcHsQB9XL74NCjaUG_OhhxBC4Zvz7FKtIZrTvFB327RxGVflAwaCkGdtYi_ry5yCKXc9dzXrvNxKxXWOYVAnWuts1qzNcAAodhNmhmr2hTwrw1slnIfPkawonUTR-8T8P4SjwyL3sn3yZsgihzX6k9sNYXBSDubYQ_wV9cqQ9tkcuK4vHc_VFkaj5HT4FTHI51y9m80ICwti-qLXrDkOtKVSnC_O9GxVJ0dRZUvOVUxZh5Kl8fUn8pENciG2VL94sEvKJ886Ke2GMXoR7eiAR7g459P5fV_3XyK1UFNf0g7htMoKqRKmN_EP4Db2gJcHmZ7ZC6fJFbNbD_8EkCoBcnvFbPzkbqIRXhC0Da7mXb2pOuW7tY41TRfo54mueyZGMzyeAuWugd8l6JrVFfoGJhyDdDeis4dUkbkW-5bjGfhBP8RXa6iEOlfGZRXu-cM9R-Vi1rBb_l-gUHeoFf--u7LeKHpUlbbs-PxkQGky0YTYPhX6-rqJKvXxJQi8kKoQzKaoS38HbZS-6YGZ4ptCoPu2w4KG6Y9DJ-TMeLcZkTefj6MeCMWFGTGEIlueqBdL5hFWAvqAk1RGiaNEnfnnyeduJgASquaN4HR6GelKmH5UNO-4MCW88j3yPnKm5gybgJzEZAJ_biHsJNQTrA_oJZfEgUbq03QuBCoZaQWQgAdcVFixMbMXboDq3OZ3RJhfQ607ml4Z6WXJAyP94RPuvcEKhwJNS6Lzsxapr5gybLvjRQcPmK9m-1q6cOIF206l5mhF2_J57mD1AXqWYTp5dgj-ooLkdjx-HvOm_RgkOQHJedvYsbGMUooKSAD7OxNbsJtvd_",
+          "summary": []
+        }
+      ],
+      "provider_specific_fields": {
+        "phase": "commentary",
+        "openai_responses_replay": {
+          "version": 1,
+          "items": [
+            {
+              "type": "reasoning",
+              "index": 0
+            },
+            {
+              "type": "message",
+              "parts": [
+                207
+              ],
+              "phase": "commentary"
+            },
+            {
+              "type": "function_call",
+              "index": 0
+            }
+          ],
+          "checksum": "376ccd4042ecb184bdac5f7ceb1597fed935ae99e5dd013d33c933d91add329a"
+        }
+      },
+      "extra": {
+        "actions": [
+          {
+            "command": "cat > /work/test_diff.py <<'EOF'\n\"\"\"Public streaming API tests covering the streaming-chunk converter as well.\"\"\"\nfrom unittest.mock import MagicMock, patch\n\nfrom openai import Stream\nfrom openai.types.chat import ChatCompletionChunk\n\nfrom haystack.components.generators.chat import OpenAIChatGenerator\nfrom haystack.dataclasses import ChatMessage\nfrom haystack.utils import Secret\n\n\ndef stream_reply(deltas):\n    chunks = [\n        ChatCompletionChunk(\n            id=\"chatcmpl-fixed\",\n            created=1234567890,\n            model=\"gpt-4\",\n            object=\"chat.completion.chunk\",\n            choices=[{\n                \"index\": 0,\n                \"delta\": delta,\n                \"finish_reason\": \"tool_calls\" if index == len(deltas) - 1 else None,\n            }],\n        )\n        for index, delta in enumerate(deltas)\n    ]\n    stream = MagicMock(spec=Stream)\n    stream.__iter__.return_value = iter(chunks)\n    with patch(\"openai.resources.chat.completions.Completions.create\", return_value=stream):\n        generator = OpenAIChatGenerator(\n            api_key=Secret.from_token(\"test-api-key\"),\n            streaming_callback=lambda chunk: None,\n        )\n        return generator.run([ChatMessage.from_user(\"Check the weather\")])[\"replies\"][0]\n\n\ndef test_run_convert_streaming_chunks_to_chat_message_fragmented_name():\n    \"\"\"Distinguish concatenated tool-name fragments from last-fragment replacement.\"\"\"\n    reply = stream_reply([\n        {\"content\": \"Checking.\", \"tool_calls\": [{\n            \"index\": 0, \"id\": \"call_weather\", \"type\": \"function\",\n            \"function\": {\"name\": \"get_\", \"arguments\": '{\"city\":'},\n        }]},\n        {\"tool_calls\": [{\n            \"index\": 0,\n            \"function\": {\"name\": \"weather\", \"arguments\": '\"Paris\"}'},\n        }]},\n    ])\n    raise RuntimeError(repr(reply.tool_calls[0].tool_name))\n\n\ndef test_run_convert_streaming_chunks_to_chat_message_missing_id():\n    \"\"\"Distinguish None from an empty string when no tool-call ID arrives.\"\"\"\n    reply = stream_reply([\n        {\"content\": \"Checking.\", \"tool_calls\": [{\n            \"index\": 0, \"type\": \"function\",\n            \"function\": {\"name\": \"get_weather\", \"arguments\": '{\"city\":\"Paris\"}'},\n        }]},\n    ])\n    raise RuntimeError(repr(reply.tool_calls[0].id))\n\n\ndef test_run_convert_streaming_chunks_to_chat_message_tool_only_text():\n    \"\"\"Distinguish empty text from absent text in a tool-only response.\"\"\"\n    reply = stream_reply([\n        {\"tool_calls\": [{\n            \"index\": 0, \"id\": \"call_weather\", \"type\": \"function\",\n            \"function\": {\"name\": \"get_weather\", \"arguments\": '{\"city\":\"Paris\"}'},\n        }]},\n    ])\n    raise RuntimeError(repr(reply.text))\nEOF\ndifftest /work/test_diff.py",
+            "tool_call_id": "call_33TMvotaDg46xeiWFKGcMex7"
+          }
+        ],
+        "response": {
+          "id": "resp_0561a2de78795fc4006b30157a3af087d1bee9d3e1a399b133",
+          "created": 1798313338,
+          "model": "gpt-6.1-sol",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "index": 0,
+              "message": {
+                "content": "The patches differ in tool-name assembly, missing tool-call IDs, and empty assistant text. I\u2019ll use three separate stream inputs to observe those differences through the public API before adding assertions.\n",
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"command\":\"cat > /work/test_diff.py <<'EOF'\\n\\\"\\\"\\\"Public streaming API tests covering the streaming-chunk converter as well.\\\"\\\"\\\"\\nfrom unittest.mock import MagicMock, patch\\n\\nfrom openai import Stream\\nfrom openai.types.chat import ChatCompletionChunk\\n\\nfrom haystack.components.generators.chat import OpenAIChatGenerator\\nfrom haystack.dataclasses import ChatMessage\\nfrom haystack.utils import Secret\\n\\n\\ndef stream_reply(deltas):\\n    chunks = [\\n        ChatCompletionChunk(\\n            id=\\\"chatcmpl-fixed\\\",\\n            created=1234567890,\\n            model=\\\"gpt-4\\\",\\n            object=\\\"chat.completion.chunk\\\",\\n            choices=[{\\n                \\\"index\\\": 0,\\n                \\\"delta\\\": delta,\\n                \\\"finish_reason\\\": \\\"tool_calls\\\" if index == len(deltas) - 1 else None,\\n            }],\\n        )\\n        for index, delta in enumerate(deltas)\\n    ]\\n    stream = MagicMock(spec=Stream)\\n    stream.__iter__.return_value = iter(chunks)\\n    with patch(\\\"openai.resources.chat.completions.Completions.create\\\", return_value=stream):\\n        generator = OpenAIChatGenerator(\\n            api_key=Secret.from_token(\\\"test-api-key\\\"),\\n            streaming_callback=lambda chunk: None,\\n        )\\n        return generator.run([ChatMessage.from_user(\\\"Check the weather\\\")])[\\\"replies\\\"][0]\\n\\n\\ndef test_run_convert_streaming_chunks_to_chat_message_fragmented_name():\\n    \\\"\\\"\\\"Distinguish concatenated tool-name fragments from last-fragment replacement.\\\"\\\"\\\"\\n    reply = stream_reply([\\n        {\\\"content\\\": \\\"Checking.\\\", \\\"tool_calls\\\": [{\\n            \\\"index\\\": 0, \\\"id\\\": \\\"call_weather\\\", \\\"type\\\": \\\"function\\\",\\n            \\\"function\\\": {\\\"name\\\": \\\"get_\\\", \\\"arguments\\\": '{\\\"city\\\":'},\\n        }]},\\n        {\\\"tool_calls\\\": [{\\n            \\\"index\\\": 0,\\n            \\\"function\\\": {\\\"name\\\": \\\"weather\\\", \\\"arguments\\\": '\\\"Paris\\\"}'},\\n        }]},\\n    ])\\n    raise RuntimeError(repr(reply.tool_calls[0].tool_name))\\n\\n\\ndef test_run_convert_streaming_chunks_to_chat_message_missing_id():\\n    \\\"\\\"\\\"Distinguish None from an empty string when no tool-call ID arrives.\\\"\\\"\\\"\\n    reply = stream_reply([\\n        {\\\"content\\\": \\\"Checking.\\\", \\\"tool_calls\\\": [{\\n            \\\"index\\\": 0, \\\"type\\\": \\\"function\\\",\\n            \\\"function\\\": {\\\"name\\\": \\\"get_weather\\\", \\\"arguments\\\": '{\\\"city\\\":\\\"Paris\\\"}'},\\n        }]},\\n    ])\\n    raise RuntimeError(repr(reply.tool_calls[0].id))\\n\\n\\ndef test_run_convert_streaming_chunks_to_chat_message_tool_only_text():\\n    \\\"\\\"\\\"Distinguish empty text from absent text in a tool-only response.\\\"\\\"\\\"\\n    reply = stream_reply([\\n        {\\\"tool_calls\\\": [{\\n            \\\"index\\\": 0, \\\"id\\\": \\\"call_weather\\\", \\\"type\\\": \\\"function\\\",\\n            \\\"function\\\": {\\\"name\\\": \\\"get_weather\\\", \\\"arguments\\\": '{\\\"city\\\":\\\"Paris\\\"}'},\\n        }]},\\n    ])\\n    raise RuntimeError(repr(reply.text))\\nEOF\\ndifftest /work/test_diff.py\",\"\":\"\"}",
+                      "name": "bash"
+                    },
+                    "id": "call_33TMvotaDg46xeiWFKGcMex7",
+                    "type": "function"
+                  }
+                ],
+                "function_call": null,
+                "reasoning_items": [
+                  {
+                    "type": "reasoning",
+                    "id": "rs_0561a2de78795fc4006b30157b4c2087d1b955ac980b313b85",
+                    "encrypted_content": "gAAAAABrMBWKJU7SvVcTe6scurh07WHZA4uEEDshqpBpD2erS_n6w7YhTKXnKvuMJlP4DXrCEvnisdZ75l8PcYCyDHu3Bo7c4fnMIhksQP7PxL9PLbQUMH7cbj_Se8dqBsp5ZbQuNpvYYC4fsjyOmP7daR5Ydu0yt9ewOavGsoj4piFV_I4slwxYuBmeGtoPzlUwKy-pqwzBzNkqNsf68a9o_lmO8vkl5FgzvkIsOBHVlzV2TFwLZius27UGgEDUovMAJ6vl6cX14Px3fSc6ILHLKcaFq4Qh5YfqshBVqckMqh4UI2gzqINAIA37JyEdBqn6O1Vn9roUZtVWki57w3SHpazz3SpDuj2RbZQYqOqkd2mxznv_rh1QwXa39eWGzo38Yzu5Nka-LdXc33_NcK6l0UTXFdVkKX27ftwEt8cjcwh1LwXHVgtmMuvCapqdS4TekUIzpSaAlJbC1US-l5M0C2h3xuJAzomfOHeUuN0i_FFpjMbew-ZOduVO8Jox7aB5vYD9YpLNIbHjhTSTb1VXbmMRmBdPy_CD3wWbngSnPBwPw99RtjragKOB-Qsl62gdwBGLlO6KlxOLeAiEhnRQqn15xvwBC1vkDRYbWdiByfNbEcORAqzB0mDOGNhGRrajzT5fYf5mAaGkjGOzJ5EJmhuJu1-FOMZ9ibqVV13aMiekj45KJWuUmwunX4Te6-R4L5nQzWairJAcpx1fnJSjy3Q3yy_I1jaW3Ti4HFIpUDN4XEoY0Wzqr4iqMJsDaTPXCaDBL-tQcQ5zWaz0sVQ6qzjj5kwB4ywrA1sXNwjf_rkxH2UvaY58UJfXwbxg-ZCxOFT6uoJ_sEo6WrrjPi5nlIbXSdsPN8OIp90jViILt4u94v9SUJVi8yyQGbaDNHaHQ6zQQolCgMsg32GD-VPlPPYpB2R4epxYn52Iel-U_RGzoUY-g1YZsT_GIxi40jPkBpWnfGHUXYQr76hSmx-n9RJ3g3H2F0OgCLuxJ57GKFoIKqnRHKMy4SzZtWALj-Sp6Fjo21SRr7yvfnI7WxrTYb1gA-ZNb4LO4vJSnuWSad7K3GmD581K6hZNw0iGQ8lbJ-4Bm1Jtpdi8KBWQmWnvmn94PUMpCTj-lYahejuM_59F6IEdhtTiOX6ZT5mpUA8M1EeTy30dfP3UPz18d4hDbaSxvCK_xwXT-_ZiN8AVK5jRSd9BCW-JJcnuwSdnDjYstTqSCgDCg3ZD7yDSDF6MGgQYr7k4gdf2_je0XTMYTCaiQP8MXXWB5Q9yiiPhDubpFR1Yf0SlqKOSWF37RJuxg9EgsdSjkvgHmnIDrLoCIKppxuritEA2ECqPlUpA-_JJwaiGF5yYmweZxlCNf0F3vsHliWKZ6_idNFkTIJmfhB8L9LrxP-WyiePYylWT1nNcmmYduF8gVc4ulwQdKKTRaCeNn_SzLtkeVhZxsWR_6mPGeg08634mYyeSDsza4VvlefzMtazAFZ5mFjlktnKVYIPsP2UfFi6U1BNXHi7Mdjj5lOjqjl6YqJimUvq95fB5iwAPQsM6NGKuYrHuedXy7_Jpao5GG3IoKy2C9ULWX70PCAgNkmCBxjODl4dn9PwzIAHeYxx4vnb--_uNzCJIFGHAPOTdsVARZVFUdtdiCqoY2FkR83QF2UqKDEceJxfMQAHrPaT87ObMrHTMESPYhuXxY6jxANy7xjMEC0qEW1rGqMGCpwK0ZjwPUN2vlZEqoB7qBsmtxaKjMAQ3_pGepwCDZuPJxJZQgH7FOJa87Ug9Q-GqH516dnJaPv_IpIk0dkJbU1Roz06u7T5NlTbonBux_skXM_OlPeDHr2Cm2fxq87cllF55LZDrpXVP1wtCyJyylDFhmGwNZg0--FIZ0KexnseQWu5dJt0d3Y5WGAiowZ2TfbUdSba1n9mDxKpvRIJL2NUvLCN4BVQvsHqgjhfY6-b94L4xKzUxdNV87ud1_m3POTDKnzz8-6kvG9uNVn-e2hXCDQ3iLjWjRyuu7k2QqL8qPehymZSKlHcJXMDqXWeaTDV3tg9dUQpIbc7iLHAk5zUiQyRpLWNewJ6ocdXKb7Bw-UyzIrKo2IHFZjhggSt8T6lBlWIm4_TMG0lAhZU0mFKTztoYP7gWA0JPRADcv6RbI9sRKO2B2mkmT1HpI3zu_q3xjblh9Eei9JUPcWotttRi6F-55vtla9GraQrt29PKqHIx20aY7J4WvuaXqUVMtxIzaXLiDdsAoEBMKYT45aescaOBboBu8fc6PHkNsw1ofTNx0JwenOb21M0F_j_AbmOPJ54uXxVc1T_Tj3VVWhxm-hjqk44QrQr96s2fA90QaXWZt_oD9zGzwIk0r_anOKoh5o0GDGL6HrAFxZ_KxiHS168KvMcQXK5Yqc1P7nZ8kZAYrf66nC67-jeevdRqzvgv1jhzuyqOhJbdK1RyYNlIC-D1_5hFigP9HUdwcT7XiUGfKYtt76_oPPOTReQ-BA7U9S-VERMJGA7a1ss-LjlerbpJaLfHZT3hzQOWhMb36RKTqug6ZrTS5haADlYvZqUTKqKEZgCEJQ13G3zvPZviJX1MMEO1I9Ws795hsr-8MOAtsAUM91sBoEpDB42d5CJ9L2txU4k7IgFaOClhB3btVV3NCJQgACk46jhmrH60q8GWNuNiZyxFhC_n6iJO21YY9AiDmUngKq-hJJMSfRmAD0NNuApG8z1WfyRs2Imx4MIQpuAjbWN0edovx6-cqdTTUm11JFPwm1IMy7nzMgXJ_GzGLN_1y5Q2jWwI59_fMG-y-6qu2ECLlBr7x7VkGepDQ7nl1Rsvux-kBqkiR1csKijzAptifg19lffJ_WQ_-J46-wYNk3j1hUwgcNplqMhfSj73_czD0YCEkInmfSJN1R5xn-lMMjgogNIlRu3cJU4wmrL1kkaxOcJFrVkUQGCRDVGFsh4cR1cZeGrNaFNkGrOHjaJadatD5T-G4_7EGg1Ulou-4BgOHXWNhOefWC98aYjsVjtHkXaiXsKsz_7SwYbHNwvhjRiMASHhKb5Gne96So_bTKH-LaeWLfBtQqcHQSHJ_XRWvM_kg5jGj-OCIUucUuELcSX6IfZWBzTJhpOa2t_64mR1ehb4EMG4RhkK8JaVKJN3ZFAsRBcrVftPpH8lzSA0yFE89B2aR13Cay6CFGS675Gv0VqA0Ot1CvvqOrjKZmMM4NtV5yMduOTr1mu8UhZThTK_trsk_DVDVKvf5GKu8y9pcLJ_dorgJPos3UfQOtBRC3vPPwvdDQ-yU70Wtt6ZAO6Okc7t1xRXpBpss1Ks7C9u3kRPlzzL4aV170ydsLT6RDwgmpWdW9PD0bDDthMJGJDP7MjUC4GcTVSVHEE1WcHLs94PNa4l75kXwa7eBkyP-tE7uW70Wac42huDTRdzaBX2zbTSi50zaf7QUUI_ZUWvsbJergf37skPvYWd97LKcOWV1CjSdPwpdPSbpzsbAFhkgnH42NBByVEPkiVd3mBJjpOpOcp3FOGFsxcC-D-dknV05FxXhQxi6QbmjabtsrXNlHvPX98Wbvrn9dcAeq67ooprz9cBjP_yb2r_Vvk_h5TYY9LQE9CHHqOU_9UDI4L02YBS691x9TKOaT_n6ufApHqVaFoVSRA1-DmoikqXEAFo_EqVcL5Z1R61hUNM3zZpLb5-zHYkEC4wrpQ9yu7TULTBaHmnN4CZIFCMxv_QEc2jzkOqGx_JN184G3Y0TenXEOzLzXB7_0stZNazmxgZiCJ69Z9YgoM9KAIDYx-HYKRZ9vv82HdEi79hLPkhSeWN_KPen2hZfLWthqeZHQ9PglKPdxAHJRp0mpfRReZ9f2yPUZk-T_zY1XiKK3u7xJxk0tDsgN-yj_TCPAO4AP7qGd7vKS4tcPk2glEat7-l0WajMAw_srrdGWj1ypKWIfPU4FbRfWF1uFUYPBnC-YY3PG_Z8P8rp66LJtwB4yWdgfR93RMjL6PSWT8ZxZJDxzKcv5jpMyFL207v6j0X-Ah1cBUcjTVRqqVBbfSl76rA4J21P1JHhVqRL7qCT6NvTngChevHB6YxHQNafi2POuegzGcVERuB6nKnJtasXYHyJxlbEyu9K5x96RtHen4N0hhvDcaRqrfka6fifG9QOrMaqEiQ2_c1umJj9ZO4EOuZWbG5ExOaMvI92USf24qunwhvotGjhn4j6-kO9WNVQ2fgjWUf7Bgfweas9FBEdNz_HTMdHy2XKEG39l2-4VCCTulq_ZcEX39vdMpk-njfggBrFvpZYuBwFjJV5fuQenfycAJnFjXTCaCxNkTW3tbiSFlXYS7s_j4iMdzg8h9ZArNkjmirT2n4tiX7ZXsBFdXFUtZD2cOHdZagG6Evh7eUB6SN8KDVR4twrqfsiGCXuWYmvMdlJIwpDWPT--SGAE8sbb5aiOFGdsmtZzUn4quGa0Kme68zoQDoqHFhEVwFnOcEVu9rMrCeFPypt3Suj5LcMCalIgdcHsQB9XL74NCjaUG_OhhxBC4Zvz7FKtIZrTvFB327RxGVflAwaCkGdtYi_ry5yCKXc9dzXrvNxKxXWOYVAnWuts1qzNcAAodhNmhmr2hTwrw1slnIfPkawonUTR-8T8P4SjwyL3sn3yZsgihzX6k9sNYXBSDubYQ_wV9cqQ9tkcuK4vHc_VFkaj5HT4FTHI51y9m80ICwti-qLXrDkOtKVSnC_O9GxVJ0dRZUvOVUxZh5Kl8fUn8pENciG2VL94sEvKJ886Ke2GMXoR7eiAR7g459P5fV_3XyK1UFNf0g7htMoKqRKmN_EP4Db2gJcHmZ7ZC6fJFbNbD_8EkCoBcnvFbPzkbqIRXhC0Da7mXb2pOuW7tY41TRfo54mueyZGMzyeAuWugd8l6JrVFfoGJhyDdDeis4dUkbkW-5bjGfhBP8RXa6iEOlfGZRXu-cM9R-Vi1rBb_l-gUHeoFf--u7LeKHpUlbbs-PxkQGky0YTYPhX6-rqJKvXxJQi8kKoQzKaoS38HbZS-6YGZ4ptCoPu2w4KG6Y9DJ-TMeLcZkTefj6MeCMWFGTGEIlueqBdL5hFWAvqAk1RGiaNEnfnnyeduJgASquaN4HR6GelKmH5UNO-4MCW88j3yPnKm5gybgJzEZAJ_biHsJNQTrA_oJZfEgUbq03QuBCoZaQWQgAdcVFixMbMXboDq3OZ3RJhfQ607ml4Z6WXJAyP94RPuvcEKhwJNS6Lzsxapr5gybLvjRQcPmK9m-1q6cOIF206l5mhF2_J57mD1AXqWYTp5dgj-ooLkdjx-HvOm_RgkOQHJedvYsbGMUooKSAD7OxNbsJtvd_",
+                    "summary": []
+                  }
+                ],
+                "provider_specific_fields": {
+                  "phase": "commentary",
+                  "openai_responses_replay": {
+                    "version": 1,
+                    "items": [
+                      {
+                        "type": "reasoning",
+                        "index": 0
+                      },
+                      {
+                        "type": "message",
+                        "parts": [
+                          207
+                        ],
+                        "phase": "commentary"
+                      },
+                      {
+                        "type": "function_call",
+                        "index": 0
+                      }
+                    ],
+                    "checksum": "376ccd4042ecb184bdac5f7ceb1597fed935ae99e5dd013d33c933d91add329a"
+                  }
+                }
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 1000,
+            "prompt_tokens": 4513,
+            "total_tokens": 5513,
+            "completion_tokens_details": {
+              "audio_tokens": null,
+              "reasoning_tokens": 184,
+              "text_tokens": null,
+              "image_tokens": null
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": null,
+              "cache_write_tokens": 901,
+              "cached_tokens": 3609,
+              "image_tokens": null,
+              "text_tokens": null,
+              "video_tokens": null,
+              "initial_prompt_tokens": null,
+              "cache_creation_tokens": 901,
+              "cache_creation_token_details": {
+                "ephemeral_5m_input_tokens": null,
+                "ephemeral_30m_input_tokens": 901,
+                "ephemeral_1h_input_tokens": null,
+                "ephemeral_12h_input_tokens": 0
+              }
+            }
+          },
+          "billing": {
+            "payer": "developer"
+          },
+          "frequency_penalty": 0.0,
+          "input_transformations": [],
+          "presence_penalty": 0.0,
+          "service_tier": "default"
+        },
+        "cost": 0.0126194,
+        "timestamp": 1798313354.7117295
+      }
+    },
+    {
+      "content": "<returncode>0</returncode>\n<output>\ndifftest: /work/test_diff.py ran as test/components/generators/chat/test_difftest.py under base, Patch 1, Patch 2\n\ntest                                                               base      Patch 1   Patch 2 \ntest_run_convert_streaming_chunks_to_chat_message_fragmented_name  error     error     error   \ntest_run_convert_streaming_chunks_to_chat_message_missing_id       error     error     error   \ntest_run_convert_streaming_chunks_to_chat_message_tool_only_text   error     error     error   \n\n0 of 3 tests have a different outcome under Patch 1 and Patch 2.\n\nTests that did not pass:\n  test_run_convert_streaming_chunks_to_chat_message_fragmented_name under base: IndexError: list index out of range\n  test_run_convert_streaming_chunks_to_chat_message_fragmented_name under Patch 1: RuntimeError: 'weather'\n  test_run_convert_streaming_chunks_to_chat_message_fragmented_name under Patch 2: RuntimeError: 'get_weather'\n  test_run_convert_streaming_chunks_to_chat_message_missing_id under base: RuntimeError: None\n  test_run_convert_streaming_chunks_to_chat_message_missing_id under Patch 1: RuntimeError: None\n  test_run_convert_streaming_chunks_to_chat_message_missing_id under Patch 2: RuntimeError: ''\n  test_run_convert_streaming_chunks_to_chat_message_tool_only_text under base: RuntimeError: ''\n  test_run_convert_streaming_chunks_to_chat_message_tool_only_text under Patch 1: RuntimeError: ''\n  test_run_convert_streaming_chunks_to_chat_message_tool_only_text under Patch 2: RuntimeError: None\n</output>",
+      "extra": {
+        "raw_output": "difftest: /work/test_diff.py ran as test/components/generators/chat/test_difftest.py under base, Patch 1, Patch 2\n\ntest                                                               base      Patch 1   Patch 2 \ntest_run_convert_streaming_chunks_to_chat_message_fragmented_name  error     error     error   \ntest_run_convert_streaming_chunks_to_chat_message_missing_id       error     error     error   \ntest_run_convert_streaming_chunks_to_chat_message_tool_only_text   error     error     error   \n\n0 of 3 tests have a different outcome under Patch 1 and Patch 2.\n\nTests that did not pass:\n  test_run_convert_streaming_chunks_to_chat_message_fragmented_name under base: IndexError: list index out of range\n  test_run_convert_streaming_chunks_to_chat_message_fragmented_name under Patch 1: RuntimeError: 'weather'\n  test_run_convert_streaming_chunks_to_chat_message_fragmented_name under Patch 2: RuntimeError: 'get_weather'\n  test_run_convert_streaming_chunks_to_chat_message_missing_id under base: RuntimeError: None\n  test_run_convert_streaming_chunks_to_chat_message_missing_id under Patch 1: RuntimeError: None\n  test_run_convert_streaming_chunks_to_chat_message_missing_id under Patch 2: RuntimeError: ''\n  test_run_convert_streaming_chunks_to_chat_message_tool_only_text under base: RuntimeError: ''\n  test_run_convert_streaming_chunks_to_chat_message_tool_only_text under Patch 1: RuntimeError: ''\n  test_run_convert_streaming_chunks_to_chat_message_tool_only_text under Patch 2: RuntimeError: None\n",
+        "returncode": 0,
+        "timestamp": 1798313395.9176416,
+        "exception_info": ""
+      },
+      "tool_call_id": "call_33TMvotaDg46xeiWFKGcMex7",
+      "role": "tool"
+    },
+    {
+      "content": "`difftest` confirmed all three differences: Patch 1 returns `\"weather\"`, `None`, and `\"\"`; Patch 2 returns `\"get_weather\"`, `\"\"`, and `None`, respectively. I\u2019ll now assert the observed Patch 2 values and rerun the tests.\n",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "index": 0,
+          "function": {
+            "arguments": "{\"command\":\"python - <<'PY'\\nfrom pathlib import Path\\np = Path('/work/test_diff.py')\\ns = p.read_text().replace('raise RuntimeError(repr(reply.tool_calls[0].tool_name))', 'assert reply.tool_calls[0].tool_name == \\\"get_weather\\\"').replace('raise RuntimeError(repr(reply.tool_calls[0].id))', 'assert reply.tool_calls[0].id == \\\"\\\"').replace('raise RuntimeError(repr(reply.text))', 'assert reply.text is None')\\np.write_text(s)\\nPY\\ncat >> /work/analysis.md <<'EOF'\\n\\n# Observed results\\n\\nAn initial difftest run used diagnostic exceptions to observe the returned public properties before writing assertions:\\n\\n| Input class / observed property | Patch 1 | Patch 2 |\\n| --- | --- | --- |\\n| Fragmented name / tool_calls[0].tool_name | `weather` | `get_weather` |\\n| Missing ID / tool_calls[0].id | `None` | `\\\"\\\"` |\\n| Tool-only response / text | `\\\"\\\"` | `None` |\\n\\nThe final tests assert the observed Patch 2 values. Each test exercises both targets through run, checks a different property, and uses only an external SDK completion-method replacement. The missing-ID test supplies nonempty text and a complete name to isolate ID behavior; the fragmented-name test likewise supplies nonempty text and an ID. The tool-only test supplies a complete name and ID to isolate absent versus empty text.\\nEOF\\npython - <<'PY'\\nimport json\\nnames = [\\n    'test_run_convert_streaming_chunks_to_chat_message_fragmented_name',\\n    'test_run_convert_streaming_chunks_to_chat_message_missing_id',\\n    'test_run_convert_streaming_chunks_to_chat_message_tool_only_text',\\n]\\nreport = {'targets': [\\n    {'target': 'haystack/components/generators/chat/openai.py - OpenAIChatGenerator::' + name,\\n     'tests': names, 'reason': ''}\\n    for name in ['_convert_streaming_chunks_to_chat_message', 'run']\\n]}\\nwith open('/work/target_report.json', 'w') as f:\\n    json.dump(report, f, indent=2)\\n    f.write('\\\\n')\\nPY\\ndifftest /work/test_diff.py\"}",
+            "name": "bash"
+          },
+          "id": "call_KsnNxMYjf7LyXczIQLyYnGAn",
+          "type": "function"
+        }
+      ],
+      "function_call": null,
+      "reasoning_items": [
+        {
+          "type": "reasoning",
+          "id": "rs_0561a2de78795fc4006b3015b5106087d1ae28936c8412f1ed",
+          "encrypted_content": "gAAAAABrMBW-czIrP3yWIQSmEYY6RDKnkTyu-cxP3cAAB-BmI7Rwz2SiXHWMcKyNSTLlb1Qa8uxAIQzumOoH8WxS8jyV-iQf36wT3OPR7HOWjHTek78guWOlWr9Bgt0gFkKgXhGMG1dpPpbdR9slws8Cwe122QDkE5-f4n72KmV2p-QD9fFkTMgfPc554vsv_bsg9_mvDlg0w-qjVdm1YPRoJs4rWllQAj6m5rcocyXm2WpggCCz0FlTUffDdG-1tOhhvqL4fkafNLtVWYPZr8kDu-v5i1jhEAn7hUgjyLljm0xR5cXw9Oei74Hcxslta-duaToIVJL-gQDk9TOJrljtuNBJc2B1CdsAWevzJSvU8Z_f6FCatA6EuM63-ybNZWG38wFmwLAK0ucY-avKlpx8g3puyDzVv_c2_ECjlBIWTlUWpffgGhzGpBAb_5gMAbYdrvtwIitNt9I_0xrvcQ_ctdo77S2yJiUcYWXdJNY8-tfBg8SCrKXfVVOv7iruNCxclvLJG7FMZv4gjHaHbBsykrgWEAKTlca7-ZiKf7D_dT38NyqD9xPpAFmEzqez7S1VIfVMjC3q-sPbL32cWuj9WP2IVDmEZWEvc6o6m9m4A56yn4mO7t6BpMeZP3qSzTo0z0-Pj2KAlpmnJ1kTMbATcKIsZXBqZKpgsqhgXe3c90uEQQe5DLCyNmqg3N_VmJsRT2eLOGGDQvdi4YDDeiAaGj7EFkk4a3HPV9t0MPrXk3GBJlNpD7S2ocbebi6KzMB-stjTkKQERdYJvR2eYeh7pDaTa1uvfBvStYF6J4sWAFLKzM-Pp2rGvjmZbaWSbssK2F75GpzwvtcyeFl99N9-k53Ch01yd091QHkEwuW8csszGt6-2etOvGb8ToklsL7M31JYFqtz78KiDOLqhr55WJrDGRo7E0HvC2C18HF4nSYoHessVb4LpacMaGAHFAvTHgONUQmnVX7tyFsg2V-3gqD_HGrarAyFWeGIlXD4C3Tf7Pc5fq6pcg1ymRHyO1yjSPbZjjsAzkeJZU8nHFol3XRgX9TVaCdqB5s33wDkby3sORaYxlq1xEStLeB14DXTYnvVwSFn2p1kSOr2RvY2wwlkhLFV6WM9wxazN3m7k2wHhTIUa1fWYlAtEX_PGdiPp2GGtrncwqpkdYjxOPbbVBLBeQ_--DCVyJpBEMgJO0zEdyd1gLWzKborkxSanqlBB_UXh1ki29EIF1Nn4IM5h5tNSMsjEsIFZ_LHPq9wQtx23IhuoxIWQ1IfR6Z7BzF3w62KjFGq9yLnjKtJhJJ-IgZSu88pEXT5juGF9-PUZujTFIwhanrMCOlOaODWXYUhgiJtAWt2d7X68F1Rs04gpeTcit_l5aZujfHC_CCGvG-fe0KMII5si3uPEBOv_hYnfPxg6v429UWzbO_JuzxnwTsffdvjwEK_kwhm4fdYXyPLnyMaHn6uurUTwH1ahqx09hsrFOkndAiVo--YhPBsvPvUwKb4HpAC_q014ip3RZ6IPY4P81KOV7KgbKYrjygWpHJME3ASvAdPe-6D6T06R64AetIb-dGn-9asEcEM3jwPVDvICXKWPYHS-ijGAAa5_ryuVRzO4PDiHEeZjRrCaJz1XEU-ODZ5BQym3g8oZznCEXBhQzZg-FJrCVgB9bdv-hoH2ix3TTl2vEXLmr1g6JSm4tyRDKDyYu7fmEz5jNsSJQxN4EXGKThvdUfBSzTj45rlGIFJKVNgGFFHGmu0qBPHnqrxpnZjYAOi3qQp079LlbPW4nBVjuQ2hgMSqmgdu4jWSY_I5HqfLWzGQeIoaKDLkp-_qlo0rLzaPrK78KtTALsUzbMvj9IEFQ09l6MCLJGbuwvMc_jytABoS-O6fB0e1XvwT6HrBapnm7gq-c4cOnm9ivX-lE5fwMFKmQQzP0ytdxk46b4pYlBLspiSlnnVfb-y8Zyk2wb4CVXWAT_w99xC3gFFqpLuJn2GJwP_AlymxlUzz7UZUXMZ_1Fzzyda14pS_FQk6Bs8QdkO_kYhwj6b4xQuVNHaa769nZB-2yAdLMaJaywv7b0hyekKWQC_HyGmClU-8Z492hTbOTMc-9K6UByFkTNcIS7i5vUdgqyeVtHqk6A_ErOyuGnsPu6Uxxv-vyuU-Fi0R_HNYQaNOmHE-fYXT5DA15p0Zvi_U2kCFZnicelPHw2DqVoHVfXb0_p3msOyEni6kAXRPsh5fdcfvIHR85Jt8Xu3o4bxwwQwsJXPAxLxrHBzSKXoAcAYce1SQpEciMCBn35cneBoE1PoLpiadnWsrIalPeA9muO_jTDhBbPhGprj-KPfCh9g-gdSXym1q_kF7Wpbm2M3OXBTKSNu-_gGlM5GByl5bJ2Rcb6o9UqSekGKjtcOusp9HhE4CM72LeJYCiLfA371FzKeEycLK_V1UbIuGjKAmmMpKbps82W_L_LWiQQZ1BNRiMX3bwKOFj_iqDtvTlZe-AFCfGjTZLt23JsYeMyYILEK6e_Tb3Tgq2dVu8WNHxqYIciOBkVz_qWoy7KJ0XBYP4H4c1avnkxElgVJTBCztNAQmgZezhyxhAMKMjl7YrqqeiWTDUbPOrMMsOxWDE53X94J_WCpHM8av3Wayyix1MzdfY8vpeo4oLSTNnuT1hnL9x_h82wT8GVGizMedTYnBF4XeCZfx_G3pn-V-kQB9kF_G95f6FmlQe9Wx0aoKdZdmCC6_5QrRLGdImmigkChBlhfemmOZ1dcgdfcmpAdmvXYio0Degqj4RXVBL8-hPlCU5MpB1YBkSwk1Mwb2cNrT_iCprxIICWVs0VazdkxNly4zxceYLc4vmcftHQGc_QxrxRP3ArEj-L8-w_PZ5iS8ePNQAtw9DWGUEGQadYgpkTGl5Qc_5QUUcwELuk1Gq--mRtXbMQLaSlxjHlYAOz4zvVMkYmGl-CyXlSf9KxnC-dXajQ16sXfn7_YraTwkLHycu9UhFOixVaJHw1GkCL0isdZD_K-bbN5o15Q9u90qx9g5yfRYpNcadVCTq7KyG0696B3QqK7EN_xAsANYJC14FDl24vIf57HJdK_HHXK7F62M3r5HbIIuieJ-BbTAlL2Gm4ak5ihygrVrJqXp4GkfcLUX9hMlC9QL-USnbAmuQ7Q2biSDOu0cFGJ7ij1R3Mj8agfrIdpFzn7E69nbKndUjcRYXIa_P__OqlxZ2jVjVyP0n6epmsIkP57huA6yjtZDaXYFa7hcO5GRUjDFcGpOMa0vn7JDzWHNz61SMFON-YKgLoQc8t4Mg0poDYmAMcedbJk0888ybLwWvKpPPDpayQnVb2LcseS-DL5BH45TfqqkviwEJ4cDY0nR1uOwoD1koaT_8XlRuw3lxwomhPjHeGzJ3fBi-MbAO53-UHFb1aMUBoZ2uHrYe8bB5msjXKs_Am1UPMCtuCl4NRMznAuaMow8E_kpW8YRX-WPpcPE2lo_DhKK9YSSySWSWzppBPETklGvbglCLRPg-sHzfAdg8lSviq4x1VyT_9MBug79JN5RO27Bt3y-0UXkwLEtNh9pjPFn5lILwdP7bvEWOtiE903di44IL3IzZH8cMWGmWNihJeWtKh7Tgt7C1a5A0AYQKZJmhClA4jGeoBz5qWG7rvlgp0bjDMBcNTvisDBTF34bkQXBK9iOGtvmbXf27eYKX2wBdIove88BCclbY5x-pzsEtEqCqvmFX2TvUGNeS9U0yIQgH-m4EdsOgKK_YCGBDU1Lw==",
+          "summary": []
+        }
+      ],
+      "provider_specific_fields": {
+        "phase": "commentary",
+        "openai_responses_replay": {
+          "version": 1,
+          "items": [
+            {
+              "type": "reasoning",
+              "index": 0
+            },
+            {
+              "type": "message",
+              "parts": [
+                221
+              ],
+              "phase": "commentary"
+            },
+            {
+              "type": "function_call",
+              "index": 0
+            }
+          ],
+          "checksum": "f4684f97680e01cdf48f5640a8ab3a4ff1c82ce8d26c782b948dcf9f7f46f62b"
+        }
+      },
+      "extra": {
+        "actions": [
+          {
+            "command": "python - <<'PY'\nfrom pathlib import Path\np = Path('/work/test_diff.py')\ns = p.read_text().replace('raise RuntimeError(repr(reply.tool_calls[0].tool_name))', 'assert reply.tool_calls[0].tool_name == \"get_weather\"').replace('raise RuntimeError(repr(reply.tool_calls[0].id))', 'assert reply.tool_calls[0].id == \"\"').replace('raise RuntimeError(repr(reply.text))', 'assert reply.text is None')\np.write_text(s)\nPY\ncat >> /work/analysis.md <<'EOF'\n\n# Observed results\n\nAn initial difftest run used diagnostic exceptions to observe the returned public properties before writing assertions:\n\n| Input class / observed property | Patch 1 | Patch 2 |\n| --- | --- | --- |\n| Fragmented name / tool_calls[0].tool_name | `weather` | `get_weather` |\n| Missing ID / tool_calls[0].id | `None` | `\"\"` |\n| Tool-only response / text | `\"\"` | `None` |\n\nThe final tests assert the observed Patch 2 values. Each test exercises both targets through run, checks a different property, and uses only an external SDK completion-method replacement. The missing-ID test supplies nonempty text and a complete name to isolate ID behavior; the fragmented-name test likewise supplies nonempty text and an ID. The tool-only test supplies a complete name and ID to isolate absent versus empty text.\nEOF\npython - <<'PY'\nimport json\nnames = [\n    'test_run_convert_streaming_chunks_to_chat_message_fragmented_name',\n    'test_run_convert_streaming_chunks_to_chat_message_missing_id',\n    'test_run_convert_streaming_chunks_to_chat_message_tool_only_text',\n]\nreport = {'targets': [\n    {'target': 'haystack/components/generators/chat/openai.py - OpenAIChatGenerator::' + name,\n     'tests': names, 'reason': ''}\n    for name in ['_convert_streaming_chunks_to_chat_message', 'run']\n]}\nwith open('/work/target_report.json', 'w') as f:\n    json.dump(report, f, indent=2)\n    f.write('\\n')\nPY\ndifftest /work/test_diff.py",
+            "tool_call_id": "call_KsnNxMYjf7LyXczIQLyYnGAn"
+          }
+        ],
+        "response": {
+          "id": "resp_0561a2de78795fc4006b3015b4143087d19301a005fdce7b97",
+          "created": 1798313395,
+          "model": "gpt-6.1-sol",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "index": 0,
+              "message": {
+                "content": "`difftest` confirmed all three differences: Patch 1 returns `\"weather\"`, `None`, and `\"\"`; Patch 2 returns `\"get_weather\"`, `\"\"`, and `None`, respectively. I\u2019ll now assert the observed Patch 2 values and rerun the tests.\n",
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"command\":\"python - <<'PY'\\nfrom pathlib import Path\\np = Path('/work/test_diff.py')\\ns = p.read_text().replace('raise RuntimeError(repr(reply.tool_calls[0].tool_name))', 'assert reply.tool_calls[0].tool_name == \\\"get_weather\\\"').replace('raise RuntimeError(repr(reply.tool_calls[0].id))', 'assert reply.tool_calls[0].id == \\\"\\\"').replace('raise RuntimeError(repr(reply.text))', 'assert reply.text is None')\\np.write_text(s)\\nPY\\ncat >> /work/analysis.md <<'EOF'\\n\\n# Observed results\\n\\nAn initial difftest run used diagnostic exceptions to observe the returned public properties before writing assertions:\\n\\n| Input class / observed property | Patch 1 | Patch 2 |\\n| --- | --- | --- |\\n| Fragmented name / tool_calls[0].tool_name | `weather` | `get_weather` |\\n| Missing ID / tool_calls[0].id | `None` | `\\\"\\\"` |\\n| Tool-only response / text | `\\\"\\\"` | `None` |\\n\\nThe final tests assert the observed Patch 2 values. Each test exercises both targets through run, checks a different property, and uses only an external SDK completion-method replacement. The missing-ID test supplies nonempty text and a complete name to isolate ID behavior; the fragmented-name test likewise supplies nonempty text and an ID. The tool-only test supplies a complete name and ID to isolate absent versus empty text.\\nEOF\\npython - <<'PY'\\nimport json\\nnames = [\\n    'test_run_convert_streaming_chunks_to_chat_message_fragmented_name',\\n    'test_run_convert_streaming_chunks_to_chat_message_missing_id',\\n    'test_run_convert_streaming_chunks_to_chat_message_tool_only_text',\\n]\\nreport = {'targets': [\\n    {'target': 'haystack/components/generators/chat/openai.py - OpenAIChatGenerator::' + name,\\n     'tests': names, 'reason': ''}\\n    for name in ['_convert_streaming_chunks_to_chat_message', 'run']\\n]}\\nwith open('/work/target_report.json', 'w') as f:\\n    json.dump(report, f, indent=2)\\n    f.write('\\\\n')\\nPY\\ndifftest /work/test_diff.py\"}",
+                      "name": "bash"
+                    },
+                    "id": "call_KsnNxMYjf7LyXczIQLyYnGAn",
+                    "type": "function"
+                  }
+                ],
+                "function_call": null,
+                "reasoning_items": [
+                  {
+                    "type": "reasoning",
+                    "id": "rs_0561a2de78795fc4006b3015b5106087d1ae28936c8412f1ed",
+                    "encrypted_content": "gAAAAABrMBW-czIrP3yWIQSmEYY6RDKnkTyu-cxP3cAAB-BmI7Rwz2SiXHWMcKyNSTLlb1Qa8uxAIQzumOoH8WxS8jyV-iQf36wT3OPR7HOWjHTek78guWOlWr9Bgt0gFkKgXhGMG1dpPpbdR9slws8Cwe122QDkE5-f4n72KmV2p-QD9fFkTMgfPc554vsv_bsg9_mvDlg0w-qjVdm1YPRoJs4rWllQAj6m5rcocyXm2WpggCCz0FlTUffDdG-1tOhhvqL4fkafNLtVWYPZr8kDu-v5i1jhEAn7hUgjyLljm0xR5cXw9Oei74Hcxslta-duaToIVJL-gQDk9TOJrljtuNBJc2B1CdsAWevzJSvU8Z_f6FCatA6EuM63-ybNZWG38wFmwLAK0ucY-avKlpx8g3puyDzVv_c2_ECjlBIWTlUWpffgGhzGpBAb_5gMAbYdrvtwIitNt9I_0xrvcQ_ctdo77S2yJiUcYWXdJNY8-tfBg8SCrKXfVVOv7iruNCxclvLJG7FMZv4gjHaHbBsykrgWEAKTlca7-ZiKf7D_dT38NyqD9xPpAFmEzqez7S1VIfVMjC3q-sPbL32cWuj9WP2IVDmEZWEvc6o6m9m4A56yn4mO7t6BpMeZP3qSzTo0z0-Pj2KAlpmnJ1kTMbATcKIsZXBqZKpgsqhgXe3c90uEQQe5DLCyNmqg3N_VmJsRT2eLOGGDQvdi4YDDeiAaGj7EFkk4a3HPV9t0MPrXk3GBJlNpD7S2ocbebi6KzMB-stjTkKQERdYJvR2eYeh7pDaTa1uvfBvStYF6J4sWAFLKzM-Pp2rGvjmZbaWSbssK2F75GpzwvtcyeFl99N9-k53Ch01yd091QHkEwuW8csszGt6-2etOvGb8ToklsL7M31JYFqtz78KiDOLqhr55WJrDGRo7E0HvC2C18HF4nSYoHessVb4LpacMaGAHFAvTHgONUQmnVX7tyFsg2V-3gqD_HGrarAyFWeGIlXD4C3Tf7Pc5fq6pcg1ymRHyO1yjSPbZjjsAzkeJZU8nHFol3XRgX9TVaCdqB5s33wDkby3sORaYxlq1xEStLeB14DXTYnvVwSFn2p1kSOr2RvY2wwlkhLFV6WM9wxazN3m7k2wHhTIUa1fWYlAtEX_PGdiPp2GGtrncwqpkdYjxOPbbVBLBeQ_--DCVyJpBEMgJO0zEdyd1gLWzKborkxSanqlBB_UXh1ki29EIF1Nn4IM5h5tNSMsjEsIFZ_LHPq9wQtx23IhuoxIWQ1IfR6Z7BzF3w62KjFGq9yLnjKtJhJJ-IgZSu88pEXT5juGF9-PUZujTFIwhanrMCOlOaODWXYUhgiJtAWt2d7X68F1Rs04gpeTcit_l5aZujfHC_CCGvG-fe0KMII5si3uPEBOv_hYnfPxg6v429UWzbO_JuzxnwTsffdvjwEK_kwhm4fdYXyPLnyMaHn6uurUTwH1ahqx09hsrFOkndAiVo--YhPBsvPvUwKb4HpAC_q014ip3RZ6IPY4P81KOV7KgbKYrjygWpHJME3ASvAdPe-6D6T06R64AetIb-dGn-9asEcEM3jwPVDvICXKWPYHS-ijGAAa5_ryuVRzO4PDiHEeZjRrCaJz1XEU-ODZ5BQym3g8oZznCEXBhQzZg-FJrCVgB9bdv-hoH2ix3TTl2vEXLmr1g6JSm4tyRDKDyYu7fmEz5jNsSJQxN4EXGKThvdUfBSzTj45rlGIFJKVNgGFFHGmu0qBPHnqrxpnZjYAOi3qQp079LlbPW4nBVjuQ2hgMSqmgdu4jWSY_I5HqfLWzGQeIoaKDLkp-_qlo0rLzaPrK78KtTALsUzbMvj9IEFQ09l6MCLJGbuwvMc_jytABoS-O6fB0e1XvwT6HrBapnm7gq-c4cOnm9ivX-lE5fwMFKmQQzP0ytdxk46b4pYlBLspiSlnnVfb-y8Zyk2wb4CVXWAT_w99xC3gFFqpLuJn2GJwP_AlymxlUzz7UZUXMZ_1Fzzyda14pS_FQk6Bs8QdkO_kYhwj6b4xQuVNHaa769nZB-2yAdLMaJaywv7b0hyekKWQC_HyGmClU-8Z492hTbOTMc-9K6UByFkTNcIS7i5vUdgqyeVtHqk6A_ErOyuGnsPu6Uxxv-vyuU-Fi0R_HNYQaNOmHE-fYXT5DA15p0Zvi_U2kCFZnicelPHw2DqVoHVfXb0_p3msOyEni6kAXRPsh5fdcfvIHR85Jt8Xu3o4bxwwQwsJXPAxLxrHBzSKXoAcAYce1SQpEciMCBn35cneBoE1PoLpiadnWsrIalPeA9muO_jTDhBbPhGprj-KPfCh9g-gdSXym1q_kF7Wpbm2M3OXBTKSNu-_gGlM5GByl5bJ2Rcb6o9UqSekGKjtcOusp9HhE4CM72LeJYCiLfA371FzKeEycLK_V1UbIuGjKAmmMpKbps82W_L_LWiQQZ1BNRiMX3bwKOFj_iqDtvTlZe-AFCfGjTZLt23JsYeMyYILEK6e_Tb3Tgq2dVu8WNHxqYIciOBkVz_qWoy7KJ0XBYP4H4c1avnkxElgVJTBCztNAQmgZezhyxhAMKMjl7YrqqeiWTDUbPOrMMsOxWDE53X94J_WCpHM8av3Wayyix1MzdfY8vpeo4oLSTNnuT1hnL9x_h82wT8GVGizMedTYnBF4XeCZfx_G3pn-V-kQB9kF_G95f6FmlQe9Wx0aoKdZdmCC6_5QrRLGdImmigkChBlhfemmOZ1dcgdfcmpAdmvXYio0Degqj4RXVBL8-hPlCU5MpB1YBkSwk1Mwb2cNrT_iCprxIICWVs0VazdkxNly4zxceYLc4vmcftHQGc_QxrxRP3ArEj-L8-w_PZ5iS8ePNQAtw9DWGUEGQadYgpkTGl5Qc_5QUUcwELuk1Gq--mRtXbMQLaSlxjHlYAOz4zvVMkYmGl-CyXlSf9KxnC-dXajQ16sXfn7_YraTwkLHycu9UhFOixVaJHw1GkCL0isdZD_K-bbN5o15Q9u90qx9g5yfRYpNcadVCTq7KyG0696B3QqK7EN_xAsANYJC14FDl24vIf57HJdK_HHXK7F62M3r5HbIIuieJ-BbTAlL2Gm4ak5ihygrVrJqXp4GkfcLUX9hMlC9QL-USnbAmuQ7Q2biSDOu0cFGJ7ij1R3Mj8agfrIdpFzn7E69nbKndUjcRYXIa_P__OqlxZ2jVjVyP0n6epmsIkP57huA6yjtZDaXYFa7hcO5GRUjDFcGpOMa0vn7JDzWHNz61SMFON-YKgLoQc8t4Mg0poDYmAMcedbJk0888ybLwWvKpPPDpayQnVb2LcseS-DL5BH45TfqqkviwEJ4cDY0nR1uOwoD1koaT_8XlRuw3lxwomhPjHeGzJ3fBi-MbAO53-UHFb1aMUBoZ2uHrYe8bB5msjXKs_Am1UPMCtuCl4NRMznAuaMow8E_kpW8YRX-WPpcPE2lo_DhKK9YSSySWSWzppBPETklGvbglCLRPg-sHzfAdg8lSviq4x1VyT_9MBug79JN5RO27Bt3y-0UXkwLEtNh9pjPFn5lILwdP7bvEWOtiE903di44IL3IzZH8cMWGmWNihJeWtKh7Tgt7C1a5A0AYQKZJmhClA4jGeoBz5qWG7rvlgp0bjDMBcNTvisDBTF34bkQXBK9iOGtvmbXf27eYKX2wBdIove88BCclbY5x-pzsEtEqCqvmFX2TvUGNeS9U0yIQgH-m4EdsOgKK_YCGBDU1Lw==",
+                    "summary": []
+                  }
+                ],
+                "provider_specific_fields": {
+                  "phase": "commentary",
+                  "openai_responses_replay": {
+                    "version": 1,
+                    "items": [
+                      {
+                        "type": "reasoning",
+                        "index": 0
+                      },
+                      {
+                        "type": "message",
+                        "parts": [
+                          221
+                        ],
+                        "phase": "commentary"
+                      },
+                      {
+                        "type": "function_call",
+                        "index": 0
+                      }
+                    ],
+                    "checksum": "f4684f97680e01cdf48f5640a8ab3a4ff1c82ce8d26c782b948dcf9f7f46f62b"
+                  }
+                }
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 642,
+            "prompt_tokens": 5866,
+            "total_tokens": 6508,
+            "completion_tokens_details": {
+              "audio_tokens": null,
+              "reasoning_tokens": 49,
+              "text_tokens": null,
+              "image_tokens": null
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": null,
+              "cache_write_tokens": 1353,
+              "cached_tokens": 4510,
+              "image_tokens": null,
+              "text_tokens": null,
+              "video_tokens": null,
+              "initial_prompt_tokens": null,
+              "cache_creation_tokens": 1353,
+              "cache_creation_token_details": {
+                "ephemeral_5m_input_tokens": null,
+                "ephemeral_30m_input_tokens": 1353,
+                "ephemeral_1h_input_tokens": null,
+                "ephemeral_12h_input_tokens": 0
+              }
+            }
+          },
+          "billing": {
+            "payer": "developer"
+          },
+          "frequency_penalty": 0.0,
+          "input_transformations": [],
+          "presence_penalty": 0.0,
+          "service_tier": "default"
+        },
+        "cost": 0.010259500000000001,
+        "timestamp": 1798313406.9192464
+      }
+    },
+    {
+      "content": "<returncode>0</returncode>\n<output>\ndifftest: /work/test_diff.py ran as test/components/generators/chat/test_difftest.py under base, Patch 1, Patch 2\n\ntest                                                               base      Patch 1   Patch 2 \ntest_run_convert_streaming_chunks_to_chat_message_fragmented_name  error     failed    passed    <- differs\ntest_run_convert_streaming_chunks_to_chat_message_missing_id       failed    failed    passed    <- differs\ntest_run_convert_streaming_chunks_to_chat_message_tool_only_text   failed    failed    passed    <- differs\n\n3 of 3 tests have a different outcome under Patch 1 and Patch 2.\n\nTests that did not pass:\n  test_run_convert_streaming_chunks_to_chat_message_fragmented_name under base: IndexError: list index out of range\n  test_run_convert_streaming_chunks_to_chat_message_fragmented_name under Patch 1: AssertionError: assert 'weather' == 'get_weather'\n  test_run_convert_streaming_chunks_to_chat_message_missing_id under base: AssertionError: assert None == ''\n  test_run_convert_streaming_chunks_to_chat_message_missing_id under Patch 1: AssertionError: assert None == ''\n  test_run_convert_streaming_chunks_to_chat_message_tool_only_text under base: AssertionError: assert '' is None\n  test_run_convert_streaming_chunks_to_chat_message_tool_only_text under Patch 1: AssertionError: assert '' is None\n</output>",
+      "extra": {
+        "raw_output": "difftest: /work/test_diff.py ran as test/components/generators/chat/test_difftest.py under base, Patch 1, Patch 2\n\ntest                                                               base      Patch 1   Patch 2 \ntest_run_convert_streaming_chunks_to_chat_message_fragmented_name  error     failed    passed    <- differs\ntest_run_convert_streaming_chunks_to_chat_message_missing_id       failed    failed    passed    <- differs\ntest_run_convert_streaming_chunks_to_chat_message_tool_only_text   failed    failed    passed    <- differs\n\n3 of 3 tests have a different outcome under Patch 1 and Patch 2.\n\nTests that did not pass:\n  test_run_convert_streaming_chunks_to_chat_message_fragmented_name under base: IndexError: list index out of range\n  test_run_convert_streaming_chunks_to_chat_message_fragmented_name under Patch 1: AssertionError: assert 'weather' == 'get_weather'\n  test_run_convert_streaming_chunks_to_chat_message_missing_id under base: AssertionError: assert None == ''\n  test_run_convert_streaming_chunks_to_chat_message_missing_id under Patch 1: AssertionError: assert None == ''\n  test_run_convert_streaming_chunks_to_chat_message_tool_only_text under base: AssertionError: assert '' is None\n  test_run_convert_streaming_chunks_to_chat_message_tool_only_text under Patch 1: AssertionError: assert '' is None\n",
+        "returncode": 0,
+        "timestamp": 1798313463.2876613,
+        "exception_info": ""
+      },
+      "tool_call_id": "call_KsnNxMYjf7LyXczIQLyYnGAn",
+      "role": "tool"
+    },
+    {
+      "content": "All three tests pass with Patch 2 and fail with Patch 1. They cover both targets through `run`. The analysis, tests, and target report are saved in `/work`.\n",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "index": 0,
+          "function": {
+            "arguments": "{\"command\":\"echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED\"}",
+            "name": "bash"
+          },
+          "id": "call_z08MfX7BMS0J8f1jxSxb4lXj",
+          "type": "function"
+        }
+      ],
+      "function_call": null,
+      "reasoning_items": [
+        {
+          "type": "reasoning",
+          "id": "rs_0561a2de78795fc4006b3015f88dac87d186f0f563f00d1584",
+          "encrypted_content": "gAAAAABrMBX6k1xh5Wx8UAR3f83AyWNpQu-KYM7ItaL3PAnVZ70ZaBm5kv84fgG17SVA7BjomIDdG8nEE-32zY5vN6epQBERGXSoSupD7yS_ByI3eCrmW-EpBGiBmFfd5p9oF7ne9w8skKuE9alVwPDMTYrrsQAdPCd63ospsItjLflfmaax_xBwxdlmNOTLrmsmwuytrXJTaO-hmj39vbVMRT8Rx4CGwsmwJeg0zMhucdOhcZbXdxcjXEVTYId9QntWQqHvqa4LTrzYDAnzXMyReSryi0tmKhjPJVpNZgv0MmVolEwyy5V3eyZATVD8FP9kZjG83E8_TDOI7v3wkVDAvN1qkx0ilj0jYr-QR41LcmS57ZvzLPhJv_9nHJ3jhS16AUjwBfbBP1CNQyAwOkrgm8K-MwPgcCz_hqrAgXQ_jWl3YUNInt76pYnsyvjgFKZivPnXK-QEYYPAthbTmIMV0i-uwLVgwlrfbHo8ysNTBPLlxIKXmdTJJ0hvXCuvy6D8eEV4o3yA4dEq19kUk1ikasXBpaQ-f_fFG3O443AldNDNE4KK0emRJ_tPWOOkqMqjTxg0F2VhxTe71TLxmP6YBs8mvF-Hw2sPDabYc_WjVHBSVoHil9Kc1gdn3lymLVjuWBNbH-1u24TGgbpKdIuNSS1MgXHzg_PgycGqQ61ssKsPs3unfmcBXarbW3ENUUBP1ynBgnThaSTCfKA3mXS-GjQ_rI7nhO2jxS0aT77J5TM1CLHNOun9yQHkn7WySdl5EXgnOweQTWIytoUvq8Jw9hYtdSz-vRfSoBDUq88qW302uPHZ15Py31cqhXS1th0QeyHeDEMcrwmjUgVsPVPPFAovmqYZOg3ncj72wn583VzfrFcbjnnGUjkUf1hlmVQ6kEKf6Y0fD7vBeVEL8SrVfrXXJtasFve8yX0wWyo8XhnK2I9TUIVv76nJmVQCqBLg3AAVXmpyW4yTCFcE77O2O52BipwUIZ5C_zzKeF04oiXQgiud-W62RGN7CkgZ1qzBheqyU0MOoxMqtwMwFLdJz4oRjcpSq1ORzCWgaObzciE1wGHGnJZCJoSN-1Z5KpP70Lh4pk5g69WdgEzA7ovgjQZXgN5kysCFiPtji8HvcDq63B8dYDu8ROxr5zYQxVHpY6O6Pnj2sELs7hTTESTHK2JoRB7OmACRsy_BsbNVROua_YqjUxZM6bfgSt7KHPAGP8_ddJDlVxQtHEzIrQdVNKfzwY34IdaCAVUU9hrdLlrn__JoZhSj7rJvRi2Up3TSt92sgBy2sGQMQieGIEJFpNFlSETCBz60eS8uFg269rkvARPpoG43XzJ3TrN0SoWVWKVwFDxv50lssL8OHRYxZ6F_oSMiSD4m7z9w6rEakjNPNbM5xW0sjb5RpfLjPMwLxySheg74SEQ-lNuJ_NjhsP3DmV5hhoO13ENymYRQeP6ZIkGqkHQIyJX8MKXP5bH6SjHr-ru-3nMY1VBdNF-ZKhH4CWWV6m-wpQLvLXHus4IzrzGLyRM1fuY60-_0soVYdn74QrjDLWnxrGs18Sud6jtg8ARWDzK1ufOsjIjV0NXQ0tj0dRtzfFIBLIE6EC0k1VBtlb5QhIRIZH1CMl9AS-85xxEHdUWwb1T2YzFQP5qotHEEirbq7-a7HPGrjVzSTirqUn0ylcjR1OHWXAIk9fEDU_BDvA25gDiV4HOYRrWtwAWJBu2ozTjgTwQv1XOXW1Nb3ogd9uDWK6hNuggZ4e9gFc9NpRTghnfjjugrgnEk71z2A67s3s2YQ4VtzC6cusEt5sNdqBl0skMHE79hisPvujELP7tgcEmaCbgjSQMUvQ8xKS-zDSTcQuJeYD0CBPhu3grKOWSp7xzHXdYodgPdoxJCJIBL1yvaYEqQ4cHLPk4M-YnVH6kgTW2mYxlENSrJrgj83bhVoWzApxPmfe5aDw9REK4PqCVa4-H4T7K0ZNDeClKMij33Bb6u_j909F0WsXQqjplDq9dttkdKuAPfSCCkGIbMYm9DQA5Wx0dZh54OL3fENvuW2BeajwWHEtjXwN2LSNsDhtE2f8ndO8TXwiHiwTH8UC0hldWODRyFw-nncmpYHLGTmi5YQcRvOsIkVm6OQQF6SE75XpkddGEo5To3sYDWxvbrS7Lrelwp3nK14BqoQ2jBceRNtnu5oWrAp4EWX_TA9IlAnN6mIaL7l29QtA6-gI0K9mz_Y-zDp42E82ngv--4hTYz50EvfPyLvxtKlQQ7DQVurBl9PIDGNQrjaJ6Uy8-QxIu7TjOUDt4aADGnBnbCqkvdOojCOI3mvxYc1KNzeSWowlLCFjrTnBrrvTuowa6oNNgwBVx_lEFnGrPN9BpqcjUVxkAglS_HbsWsMcy33kHtzIjrpEe9cYGldcRQv9zyWqj430ArrepTISnCt7PwoszsOCPzbhxAE88xxAIo_5DiUFdXjAyI0P8M9Pxrqr1O6dwGpui0eFY-ydzbcfpo7v2r-e2uJgP7eGMIs2iyRAaNnc_IQYzyyFkutMfa_LzDgVof_isZ8lcpsO3DxprhdVdc-tih1m-D0LsZy49b0D9OS7DgowOaBQlnO1wwEFYHJ2INzhjxKEwTZlCTmcYjMNRNyaGqXPcVoZAFz7UoS_BbeVqHPCiQgmufR8SegM6jOlkiDy19ps763i5EZzOtv7yQoX37vu4YHk_oRz8MIiZCChb9q7MpUJOxwC1h6jiAacMfWK_PU24UdBS2SUsV2jzntalc19vptgulQ19ZF2EoTKEUHui-v-ZsWTkbx6MXGZ_v8f-0RqAMIwQdg3k2lht26TglQyv4cZAhhTylvGcc0nVtFV4sy6JxZa1_qsyzIw0f3bLA6THuJV1kiFDhu55TJs9ANNRbBZRxc7oIsGEMFfGJ2cvNVLx7xHDFIVGC6V7w_Jl4Tc30DHz16uJOw1ZbUea5obigarfAwR9juWNDC0p8EN78mD1b5ddohZ9zOd3vIQxcQNriJKJYxD4BcxdwV7E3tiJeOeZc855RX_jB5hhsP5gvJIghE5Q-qGPCR1WkOS9WFHhBvwo174GPvGTS4IxrHA_rUO-_YqONUcEJELCA7eR7hfOrM4u2iEgm5t---ICxHoskpxOKqZ-8rC3OocIYe-b-5SosuML613L-JELrAiHL7TZcNfQ2kcd09xWsP1YzR2NLPpOGK0CG9NrZZtjOMffUAq21gI5kTZ4mihuRrlxps7ENci2ziIv-J4kT1P_dtSp9m-oy5HjUe3Q4t4Vke-z5JCul4IEt3q6uEyHRb9fcUn9JyWYrSN6fDa9XI3QshcQcZwtIAwXOUBzqnZr0kT3L1CyOo1eQnhsT6MzvDQIMOkx1w1K5IsOKyxXZswMua66uIn8DbZkZJg-Y1HTBUpfWl05uso76UKahvkWsLT77qdtg2X3DELtE1bnhLc-WpHgk2W1pUdY4_7Z2DyxNMWOjM-gYK3R2awZ8Q7fVwmkvhkZhAHmqpqG3UsnPaq0ZDHjfExM=",
+          "summary": []
+        }
+      ],
+      "provider_specific_fields": {
+        "phase": "commentary",
+        "openai_responses_replay": {
+          "version": 1,
+          "items": [
+            {
+              "type": "reasoning",
+              "index": 0
+            },
+            {
+              "type": "message",
+              "parts": [
+                157
+              ],
+              "phase": "commentary"
+            },
+            {
+              "type": "function_call",
+              "index": 0
+            }
+          ],
+          "checksum": "5c6e799e982f1b6da3ee76230cd91c127653388dbd7f63563d569e0087d19509"
+        }
+      },
+      "extra": {
+        "actions": [
+          {
+            "command": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED",
+            "tool_call_id": "call_z08MfX7BMS0J8f1jxSxb4lXj"
+          }
+        ],
+        "response": {
+          "id": "resp_0561a2de78795fc4006b3015f763c087d19fe7166374fad114",
+          "created": 1798313463,
+          "model": "gpt-6.1-sol",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "index": 0,
+              "message": {
+                "content": "All three tests pass with Patch 2 and fail with Patch 1. They cover both targets through `run`. The analysis, tests, and target report are saved in `/work`.\n",
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"command\":\"echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED\"}",
+                      "name": "bash"
+                    },
+                    "id": "call_z08MfX7BMS0J8f1jxSxb4lXj",
+                    "type": "function"
+                  }
+                ],
+                "function_call": null,
+                "reasoning_items": [
+                  {
+                    "type": "reasoning",
+                    "id": "rs_0561a2de78795fc4006b3015f88dac87d186f0f563f00d1584",
+                    "encrypted_content": "gAAAAABrMBX6k1xh5Wx8UAR3f83AyWNpQu-KYM7ItaL3PAnVZ70ZaBm5kv84fgG17SVA7BjomIDdG8nEE-32zY5vN6epQBERGXSoSupD7yS_ByI3eCrmW-EpBGiBmFfd5p9oF7ne9w8skKuE9alVwPDMTYrrsQAdPCd63ospsItjLflfmaax_xBwxdlmNOTLrmsmwuytrXJTaO-hmj39vbVMRT8Rx4CGwsmwJeg0zMhucdOhcZbXdxcjXEVTYId9QntWQqHvqa4LTrzYDAnzXMyReSryi0tmKhjPJVpNZgv0MmVolEwyy5V3eyZATVD8FP9kZjG83E8_TDOI7v3wkVDAvN1qkx0ilj0jYr-QR41LcmS57ZvzLPhJv_9nHJ3jhS16AUjwBfbBP1CNQyAwOkrgm8K-MwPgcCz_hqrAgXQ_jWl3YUNInt76pYnsyvjgFKZivPnXK-QEYYPAthbTmIMV0i-uwLVgwlrfbHo8ysNTBPLlxIKXmdTJJ0hvXCuvy6D8eEV4o3yA4dEq19kUk1ikasXBpaQ-f_fFG3O443AldNDNE4KK0emRJ_tPWOOkqMqjTxg0F2VhxTe71TLxmP6YBs8mvF-Hw2sPDabYc_WjVHBSVoHil9Kc1gdn3lymLVjuWBNbH-1u24TGgbpKdIuNSS1MgXHzg_PgycGqQ61ssKsPs3unfmcBXarbW3ENUUBP1ynBgnThaSTCfKA3mXS-GjQ_rI7nhO2jxS0aT77J5TM1CLHNOun9yQHkn7WySdl5EXgnOweQTWIytoUvq8Jw9hYtdSz-vRfSoBDUq88qW302uPHZ15Py31cqhXS1th0QeyHeDEMcrwmjUgVsPVPPFAovmqYZOg3ncj72wn583VzfrFcbjnnGUjkUf1hlmVQ6kEKf6Y0fD7vBeVEL8SrVfrXXJtasFve8yX0wWyo8XhnK2I9TUIVv76nJmVQCqBLg3AAVXmpyW4yTCFcE77O2O52BipwUIZ5C_zzKeF04oiXQgiud-W62RGN7CkgZ1qzBheqyU0MOoxMqtwMwFLdJz4oRjcpSq1ORzCWgaObzciE1wGHGnJZCJoSN-1Z5KpP70Lh4pk5g69WdgEzA7ovgjQZXgN5kysCFiPtji8HvcDq63B8dYDu8ROxr5zYQxVHpY6O6Pnj2sELs7hTTESTHK2JoRB7OmACRsy_BsbNVROua_YqjUxZM6bfgSt7KHPAGP8_ddJDlVxQtHEzIrQdVNKfzwY34IdaCAVUU9hrdLlrn__JoZhSj7rJvRi2Up3TSt92sgBy2sGQMQieGIEJFpNFlSETCBz60eS8uFg269rkvARPpoG43XzJ3TrN0SoWVWKVwFDxv50lssL8OHRYxZ6F_oSMiSD4m7z9w6rEakjNPNbM5xW0sjb5RpfLjPMwLxySheg74SEQ-lNuJ_NjhsP3DmV5hhoO13ENymYRQeP6ZIkGqkHQIyJX8MKXP5bH6SjHr-ru-3nMY1VBdNF-ZKhH4CWWV6m-wpQLvLXHus4IzrzGLyRM1fuY60-_0soVYdn74QrjDLWnxrGs18Sud6jtg8ARWDzK1ufOsjIjV0NXQ0tj0dRtzfFIBLIE6EC0k1VBtlb5QhIRIZH1CMl9AS-85xxEHdUWwb1T2YzFQP5qotHEEirbq7-a7HPGrjVzSTirqUn0ylcjR1OHWXAIk9fEDU_BDvA25gDiV4HOYRrWtwAWJBu2ozTjgTwQv1XOXW1Nb3ogd9uDWK6hNuggZ4e9gFc9NpRTghnfjjugrgnEk71z2A67s3s2YQ4VtzC6cusEt5sNdqBl0skMHE79hisPvujELP7tgcEmaCbgjSQMUvQ8xKS-zDSTcQuJeYD0CBPhu3grKOWSp7xzHXdYodgPdoxJCJIBL1yvaYEqQ4cHLPk4M-YnVH6kgTW2mYxlENSrJrgj83bhVoWzApxPmfe5aDw9REK4PqCVa4-H4T7K0ZNDeClKMij33Bb6u_j909F0WsXQqjplDq9dttkdKuAPfSCCkGIbMYm9DQA5Wx0dZh54OL3fENvuW2BeajwWHEtjXwN2LSNsDhtE2f8ndO8TXwiHiwTH8UC0hldWODRyFw-nncmpYHLGTmi5YQcRvOsIkVm6OQQF6SE75XpkddGEo5To3sYDWxvbrS7Lrelwp3nK14BqoQ2jBceRNtnu5oWrAp4EWX_TA9IlAnN6mIaL7l29QtA6-gI0K9mz_Y-zDp42E82ngv--4hTYz50EvfPyLvxtKlQQ7DQVurBl9PIDGNQrjaJ6Uy8-QxIu7TjOUDt4aADGnBnbCqkvdOojCOI3mvxYc1KNzeSWowlLCFjrTnBrrvTuowa6oNNgwBVx_lEFnGrPN9BpqcjUVxkAglS_HbsWsMcy33kHtzIjrpEe9cYGldcRQv9zyWqj430ArrepTISnCt7PwoszsOCPzbhxAE88xxAIo_5DiUFdXjAyI0P8M9Pxrqr1O6dwGpui0eFY-ydzbcfpo7v2r-e2uJgP7eGMIs2iyRAaNnc_IQYzyyFkutMfa_LzDgVof_isZ8lcpsO3DxprhdVdc-tih1m-D0LsZy49b0D9OS7DgowOaBQlnO1wwEFYHJ2INzhjxKEwTZlCTmcYjMNRNyaGqXPcVoZAFz7UoS_BbeVqHPCiQgmufR8SegM6jOlkiDy19ps763i5EZzOtv7yQoX37vu4YHk_oRz8MIiZCChb9q7MpUJOxwC1h6jiAacMfWK_PU24UdBS2SUsV2jzntalc19vptgulQ19ZF2EoTKEUHui-v-ZsWTkbx6MXGZ_v8f-0RqAMIwQdg3k2lht26TglQyv4cZAhhTylvGcc0nVtFV4sy6JxZa1_qsyzIw0f3bLA6THuJV1kiFDhu55TJs9ANNRbBZRxc7oIsGEMFfGJ2cvNVLx7xHDFIVGC6V7w_Jl4Tc30DHz16uJOw1ZbUea5obigarfAwR9juWNDC0p8EN78mD1b5ddohZ9zOd3vIQxcQNriJKJYxD4BcxdwV7E3tiJeOeZc855RX_jB5hhsP5gvJIghE5Q-qGPCR1WkOS9WFHhBvwo174GPvGTS4IxrHA_rUO-_YqONUcEJELCA7eR7hfOrM4u2iEgm5t---ICxHoskpxOKqZ-8rC3OocIYe-b-5SosuML613L-JELrAiHL7TZcNfQ2kcd09xWsP1YzR2NLPpOGK0CG9NrZZtjOMffUAq21gI5kTZ4mihuRrlxps7ENci2ziIv-J4kT1P_dtSp9m-oy5HjUe3Q4t4Vke-z5JCul4IEt3q6uEyHRb9fcUn9JyWYrSN6fDa9XI3QshcQcZwtIAwXOUBzqnZr0kT3L1CyOo1eQnhsT6MzvDQIMOkx1w1K5IsOKyxXZswMua66uIn8DbZkZJg-Y1HTBUpfWl05uso76UKahvkWsLT77qdtg2X3DELtE1bnhLc-WpHgk2W1pUdY4_7Z2DyxNMWOjM-gYK3R2awZ8Q7fVwmkvhkZhAHmqpqG3UsnPaq0ZDHjfExM=",
+                    "summary": []
+                  }
+                ],
+                "provider_specific_fields": {
+                  "phase": "commentary",
+                  "openai_responses_replay": {
+                    "version": 1,
+                    "items": [
+                      {
+                        "type": "reasoning",
+                        "index": 0
+                      },
+                      {
+                        "type": "message",
+                        "parts": [
+                          157
+                        ],
+                        "phase": "commentary"
+                      },
+                      {
+                        "type": "function_call",
+                        "index": 0
+                      }
+                    ],
+                    "checksum": "5c6e799e982f1b6da3ee76230cd91c127653388dbd7f63563d569e0087d19509"
+                  }
+                }
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 87,
+            "prompt_tokens": 6819,
+            "total_tokens": 6906,
+            "completion_tokens_details": {
+              "audio_tokens": null,
+              "reasoning_tokens": 10,
+              "text_tokens": null,
+              "image_tokens": null
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": null,
+              "cache_write_tokens": 953,
+              "cached_tokens": 5863,
+              "image_tokens": null,
+              "text_tokens": null,
+              "video_tokens": null,
+              "initial_prompt_tokens": null,
+              "cache_creation_tokens": 953,
+              "cache_creation_token_details": {
+                "ephemeral_5m_input_tokens": null,
+                "ephemeral_30m_input_tokens": 953,
+                "ephemeral_1h_input_tokens": null,
+                "ephemeral_12h_input_tokens": 0
+              }
+            }
+          },
+          "billing": {
+            "payer": "developer"
+          },
+          "frequency_penalty": 0.0,
+          "input_transformations": [],
+          "presence_penalty": 0.0,
+          "service_tier": "default"
+        },
+        "cost": 0.0038448,
+        "timestamp": 1798313466.134287
+      }
+    },
+    {
+      "role": "exit",
+      "content": "TESTS_SUBMITTED\n",
+      "extra": {
+        "exit_status": "Submitted",
+        "submission": "TESTS_SUBMITTED\n"
       }
     }
   ],

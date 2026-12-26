@@ -1,0 +1,18 @@
+# Patch comparison and test plan
+
+## Call relationships
+FunctionResource.read calls the supplied function and optionally delegates to a returned Resource.read. FastMCP.read_resource resolves a registered Resource, awaits its read method, and packages the result. Context.read_resource delegates to FastMCP.read_resource. The low-level Server.read_resource decorator registers a protocol handler that converts the callback result to protocol content. FastMCP construction registers handlers, including Server.call_tool.
+
+## Behavioral differences and revealing inputs
+- FunctionResource.read: Patch 1 preserves explicit ReadResourceContents objects and sequences of them. Patch 2 retains the original JSON conversion. A function returning one explicit content item reveals preservation versus serialization. An empty list reveals Patch 1's vacuous all-items check (empty list returned) versus Patch 2's JSON string "[]". These are distinct input classes.
+- FastMCP.read_resource: ordinary string/bytes resources produce a single ReadResourceContents in Patch 1 and a singleton list in Patch 2. A registered ordinary text resource reveals this without relying on annotations. Explicit resource-content results are passed through in Patch 1, while Patch 2 wraps whatever the resource returns.
+- Context.read_resource: inherits the same return-shape difference through delegation. A registered byte resource read through a Context reveals it.
+- Server.read_resource: Patch 1 accepts a standalone ReadResourceContents; Patch 2 rejects it (it is a dataclass, not an iterable). Patch 1 rejects invalid entries in an iterable, while Patch 2 silently discards them. The latter requires an input outside the declared iterable element type, so it will not be tested. Raw strings also produce different observable DeprecationWarning messages; strings are explicitly accepted legacy inputs. Tests will use a standalone item and a legacy string callback.
+- Resource.read: only its abstract method's annotation and docstring differ. The abstract body remains pass. There is no behavioral difference in the method itself; concrete subclass behavior is determined by the subclass, not these annotation changes. No semantic test is warranted.
+- Server.call_tool: both patches make the identical Sequence-to-Iterable annotation change and no body change. No runtime distinction is attributable to this target.
+- FastMCP.__init__: unchanged in both patches, and its call to Server.call_tool reaches identical changes. No constructor-specific behavioral distinction exists. Differences in subsequent resource reads belong to the resource-read targets, not construction.
+
+Tests will assert public return values, protocol responses, or emitted warnings. No private attributes, project replacements, or source inspection will be used. Candidate assertions will be validated with difftest before finalization.
+
+## Observed validation
+The final difftest run reports all six tests passing with Patch 1 and not passing with Patch 2, with no validity warnings. Patch 2 serializes the explicit FunctionResource content item to JSON, serializes the empty list to "[]", and returns singleton lists for both ordinary FastMCP text reads and Context binary reads. Its low-level handler raises ValueError for a standalone ReadResourceContents. Its legacy warning uses "Use Iterable[ReadResourceContents] instead." rather than Patch 1's observed "Use an iterable of ReadResourceContents instead.". The initial low-level requests omitted the required method field; adding method="resources/read" fixed construction and allowed the intended handler behavior to be tested.

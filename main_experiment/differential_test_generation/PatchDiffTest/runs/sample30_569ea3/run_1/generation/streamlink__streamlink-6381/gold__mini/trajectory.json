@@ -1,8 +1,8 @@
 {
   "info": {
     "model_stats": {
-      "instance_cost": 0.0,
-      "api_calls": 1
+      "instance_cost": 0.0578286,
+      "api_calls": 6
     },
     "config": {
       "agent": {
@@ -61,8 +61,8 @@
       "environment_type": "minisweagent.environments.docker.DockerEnvironment"
     },
     "mini_version": "2.4.6",
-    "exit_status": "RateLimitError",
-    "submission": ""
+    "exit_status": "Submitted",
+    "submission": "TESTS_SUBMITTED\n"
   },
   "messages": [
     {
@@ -74,13 +74,962 @@
       "content": "Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.\n\n<task>\n1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.\n2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.\n3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:\n   {\"targets\": [{\"target\": \"<file> - <function>\", \"tests\": [\"test_name\", ...], \"reason\": \"<empty if tests is not empty>\"}]}\n4. Finish (see \"Finishing\" below).\n</task>\n\n<functions_to_test>\n1. src/streamlink/plugins/tiktok.py - TikTok::_get_streams (changed by a patch; no developer test reaches it)\n2. src/streamlink/plugins/tiktok.py - TikTok::_query_api (changed by a patch; no developer test reaches it)\n3. src/streamlink/plugins/tiktok.py - TikTok::_get_streams_live (changed by a patch; no developer test reaches it)\n4. src/streamlink/plugins/tiktok.py - TikTok::_get_streams_video (changed by a patch; no developer test reaches it)\n</functions_to_test>\n\n<patch_1>\ndiff --git a/src/streamlink/plugins/tiktok.py b/src/streamlink/plugins/tiktok.py\nindex 52fb554d..96d02e99 100644\n--- a/src/streamlink/plugins/tiktok.py\n+++ b/src/streamlink/plugins/tiktok.py\n@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)\n class TikTok(Plugin):\n     QUALITY_WEIGHTS: dict[str, int] = {}\n \n-    _URL_WEB_LIVE = \"https://www.tiktok.com/@{channel}/live\"\n+    _URL_API_LIVE_ROOM = \"https://www.tiktok.com/api-live/user/room/?aid=1988&uniqueId={channel}\"\n     _URL_API_LIVE_DETAIL = \"https://www.tiktok.com/api/live/detail/?aid=1988&roomID={room_id}\"\n     _URL_WEBCAST_ROOM_INFO = \"https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id={room_id}\"\n \n@@ -44,38 +44,11 @@ class TikTok(Plugin):\n \n     def _get_streams(self):\n         self.id = self.session.http.get(\n-            self._URL_WEB_LIVE.format(channel=self.match[\"channel\"]),\n-            allow_redirects=False,\n+            self._URL_API_LIVE_ROOM.format(channel=self.match[\"channel\"]),\n             schema=validate.Schema(\n-                validate.parse_html(),\n-                validate.any(\n-                    validate.all(\n-                        validate.xml_xpath_string(\n-                            \".//head/meta[@property='al:android:url'][contains(@content,'live?room_id=')]/@content\",\n-                        ),\n-                        str,\n-                        re.compile(r\"room_id=(\\d+)\"),\n-                        validate.get(1),\n-                    ),\n-                    validate.all(\n-                        validate.xml_xpath_string(\n-                            \".//script[@type='application/json'][@id='SIGI_STATE'][1]/text()\",\n-                        ),\n-                        str,\n-                        validate.parse_json(),\n-                        {\n-                            \"LiveRoom\": {\n-                                \"liveRoomUserInfo\": {\n-                                    \"user\": {\n-                                        \"roomId\": str,\n-                                    },\n-                                },\n-                            },\n-                        },\n-                        validate.get((\"LiveRoom\", \"liveRoomUserInfo\", \"user\", \"roomId\")),\n-                    ),\n-                    validate.transform(lambda *_: None),\n-                ),\n+                validate.parse_json(),\n+                {\"data\": {\"user\": {\"roomId\": str}}},\n+                validate.get((\"data\", \"user\", \"roomId\")),\n             ),\n         )\n         if not self.id:\n</patch_1>\n\n<patch_2>\ndiff --git a/src/streamlink/plugins/tiktok.py b/src/streamlink/plugins/tiktok.py\nindex 52fb554dad1..1c65d06aa2f 100644\n--- a/src/streamlink/plugins/tiktok.py\n+++ b/src/streamlink/plugins/tiktok.py\n@@ -11,6 +11,7 @@\n \n import logging\n import re\n+import sys\n \n from streamlink.plugin import Plugin, pluginmatcher\n from streamlink.plugin.api import validate\n@@ -21,16 +22,17 @@\n \n \n @pluginmatcher(\n-    re.compile(\n-        r\"https?://(?:www\\.)?tiktok\\.com/@(?P<channel>[^/?]+)\",\n-    ),\n+    name=\"live\",\n+    pattern=re.compile(r\"https?://(?:www\\.)?tiktok\\.com/@(?P<channel>[^/?]+)(?:$|/live)\"),\n+)\n+@pluginmatcher(\n+    name=\"video\",\n+    pattern=re.compile(r\"https?://(?:www\\.)?tiktok\\.com/@(?P<channel>[^/?]+)/video/(?P<id>\\d+)\"),\n )\n class TikTok(Plugin):\n     QUALITY_WEIGHTS: dict[str, int] = {}\n \n-    _URL_WEB_LIVE = \"https://www.tiktok.com/@{channel}/live\"\n-    _URL_API_LIVE_DETAIL = \"https://www.tiktok.com/api/live/detail/?aid=1988&roomID={room_id}\"\n-    _URL_WEBCAST_ROOM_INFO = \"https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id={room_id}\"\n+    _URL_API_LIVE = \"https://www.tiktok.com/api-live/user/room\"\n \n     _STATUS_OFFLINE = 4\n \n@@ -42,114 +44,187 @@ def stream_weight(cls, key):\n \n         return super().stream_weight(key)\n \n-    def _get_streams(self):\n-        self.id = self.session.http.get(\n-            self._URL_WEB_LIVE.format(channel=self.match[\"channel\"]),\n-            allow_redirects=False,\n+    def _query_api(self, url, **kwargs):\n+        schema = kwargs.pop(\"schema\")\n+\n+        success, data = self.session.http.get(\n+            url,\n             schema=validate.Schema(\n-                validate.parse_html(),\n+                validate.parse_json(),\n                 validate.any(\n                     validate.all(\n-                        validate.xml_xpath_string(\n-                            \".//head/meta[@property='al:android:url'][contains(@content,'live?room_id=')]/@content\",\n-                        ),\n-                        str,\n-                        re.compile(r\"room_id=(\\d+)\"),\n-                        validate.get(1),\n+                        {\n+                            \"statusCode\": 0,\n+                            \"data\": schema,\n+                        },\n+                        validate.transform(lambda data: (True, data[\"data\"])),\n                     ),\n                     validate.all(\n-                        validate.xml_xpath_string(\n-                            \".//script[@type='application/json'][@id='SIGI_STATE'][1]/text()\",\n-                        ),\n-                        str,\n-                        validate.parse_json(),\n                         {\n-                            \"LiveRoom\": {\n-                                \"liveRoomUserInfo\": {\n-                                    \"user\": {\n-                                        \"roomId\": str,\n-                                    },\n-                                },\n-                            },\n+                            \"message\": str,\n                         },\n-                        validate.get((\"LiveRoom\", \"liveRoomUserInfo\", \"user\", \"roomId\")),\n+                        validate.transform(lambda data: (False, data[\"message\"])),\n                     ),\n-                    validate.transform(lambda *_: None),\n                 ),\n             ),\n+            **kwargs,\n         )\n-        if not self.id:\n-            log.error(\"Could not find room ID\")\n-            return\n \n-        log.debug(f\"room_id={self.id}\")\n-\n-        live_detail = self.session.http.get(\n-            self._URL_API_LIVE_DETAIL.format(room_id=self.id),\n+        if not success:\n+            log.error(data or \"Error while querying API\")\n+            return None\n+\n+        return data\n+\n+    def _get_streams_live(self):\n+        self.author = self.match[\"channel\"]\n+\n+        data = self._query_api(\n+            self._URL_API_LIVE,\n+            params={\n+                \"aid\": 1988,\n+                \"sourceType\": 54,\n+                \"uniqueId\": self.author,\n+            },\n+            headers={\n+                \"Referer\": self.url,\n+            },\n             schema=validate.Schema(\n-                validate.parse_json(),\n                 {\n-                    \"status_code\": 0,\n-                    \"LiveRoomInfo\": {\n+                    \"liveRoom\": {\n                         \"status\": int,\n+                        validate.optional(\"streamId\"): str,\n                         \"title\": str,\n-                        \"ownerInfo\": {\"nickname\": str},\n+                        validate.optional(\"streamData\"): validate.all(\n+                            {\n+                                \"pull_data\": {\n+                                    \"stream_data\": validate.all(\n+                                        str,\n+                                        validate.parse_json(),\n+                                        {\n+                                            \"data\": dict,\n+                                        },\n+                                        validate.get(\"data\"),\n+                                        {\n+                                            str: validate.all(\n+                                                {\n+                                                    \"main\": {\n+                                                        \"flv\": validate.url(),\n+                                                        \"sdk_params\": validate.all(\n+                                                            validate.parse_json(),\n+                                                            {\n+                                                                \"vbitrate\": int,\n+                                                            },\n+                                                        ),\n+                                                    },\n+                                                },\n+                                                validate.union_get(\n+                                                    (\"main\", \"flv\"),\n+                                                    (\"main\", \"sdk_params\", \"vbitrate\"),\n+                                                ),\n+                                            ),\n+                                        },\n+                                    ),\n+                                },\n+                            },\n+                            validate.get((\"pull_data\", \"stream_data\")),\n+                        ),\n                     },\n                 },\n-                validate.get(\"LiveRoomInfo\"),\n+                validate.get(\"liveRoom\"),\n                 validate.union_get(\n                     \"status\",\n-                    (\"ownerInfo\", \"nickname\"),\n+                    \"streamId\",\n                     \"title\",\n+                    \"streamData\",\n                 ),\n             ),\n         )\n-        status, self.author, self.title = live_detail\n+        if not data:\n+            return\n+\n+        status, self.id, self.title, stream_data = data\n         if status == self._STATUS_OFFLINE:\n             log.info(\"The channel is currently offline\")\n             return\n \n-        streams = self.session.http.get(\n-            self._URL_WEBCAST_ROOM_INFO.format(room_id=self.id),\n+        if not stream_data:\n+            log.error(\"The stream is inaccessible\")\n+            return\n+\n+        streams = {}\n+        for name, (url, vbitrate) in stream_data.items():\n+            self.QUALITY_WEIGHTS[name] = vbitrate\n+            streams[name] = HTTPStream(self.session, url)\n+\n+        self.QUALITY_WEIGHTS[\"origin\"] = sys.maxsize\n+\n+        return streams\n+\n+    def _get_streams_video(self):\n+        self.id = self.match[\"id\"]\n+\n+        data = self.session.http.get(\n+            self.url,\n             schema=validate.Schema(\n-                validate.parse_json(),\n-                {\"data\": {validate.optional(\"stream_url\"): {\"live_core_sdk_data\": {\"pull_data\": {\"stream_data\": str}}}}},\n-                validate.get((\"data\", \"stream_url\")),\n+                validate.parse_html(),\n+                validate.xml_xpath_string(\n+                    \".//script[@type='application/json'][@id='__UNIVERSAL_DATA_FOR_REHYDRATION__'][1]/text()\",\n+                ),\n                 validate.none_or_all(\n-                    validate.get((\"live_core_sdk_data\", \"pull_data\", \"stream_data\")),\n                     validate.parse_json(),\n                     {\n-                        \"data\": {\n-                            str: validate.all(\n-                                {\n-                                    \"main\": {\n-                                        \"flv\": validate.url(),\n-                                        \"sdk_params\": validate.all(\n-                                            validate.parse_json(),\n-                                            {\n-                                                \"vbitrate\": int,\n+                        \"__DEFAULT_SCOPE__\": {\n+                            \"webapp.video-detail\": validate.any(\n+                                validate.all(\n+                                    {\n+                                        \"statusCode\": 0,\n+                                        \"itemInfo\": {\n+                                            \"itemStruct\": {\n+                                                \"author\": {\n+                                                    \"uniqueId\": str,\n+                                                },\n+                                                \"video\": {\n+                                                    \"downloadAddr\": validate.url(),\n+                                                },\n                                             },\n-                                        ),\n+                                        },\n                                     },\n-                                },\n-                                validate.union_get(\n-                                    (\"main\", \"flv\"),\n-                                    (\"main\", \"sdk_params\", \"vbitrate\"),\n+                                    validate.get((\"itemInfo\", \"itemStruct\")),\n+                                    validate.union_get(\n+                                        (\"author\", \"uniqueId\"),\n+                                        (\"video\", \"downloadAddr\"),\n+                                    ),\n+                                    validate.transform(lambda data: (True, data)),\n+                                ),\n+                                validate.all(\n+                                    {\n+                                        \"statusMsg\": str,\n+                                    },\n+                                    validate.transform(lambda data: (False, data[\"statusMsg\"])),\n                                 ),\n                             ),\n                         },\n                     },\n-                    validate.get(\"data\"),\n+                    validate.get((\"__DEFAULT_SCOPE__\", \"webapp.video-detail\")),\n                 ),\n             ),\n         )\n-        if not streams:\n-            log.error(\"The stream is inaccessible\")\n+        if not data:\n+            return\n+        if not data[0]:\n+            log.error(data[1] or \"The video is inaccessible\")\n             return\n \n-        for name, (url, vbitrate) in streams.items():\n-            self.QUALITY_WEIGHTS[name] = vbitrate\n-            yield name, HTTPStream(self.session, url)\n+        self.author, url = data[1]\n+\n+        return {\"video\": HTTPStream(self.session, url)}\n+\n+    def _get_streams(self):\n+        if self.matches[\"live\"]:\n+            return self._get_streams_live()\n+        elif self.matches[\"video\"]:\n+            return self._get_streams_video()\n \n \n __plugin__ = TikTok\n</patch_2>\n\n<rules>\n- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.\n- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.\n- Observe behavior through the project's public interface:\n  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).\n    Permitted: `assert config.get(\"timeout\") == 30`. Not permitted: `assert config._values[\"timeout\"] == 30`.\n  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.\n    Permitted: `monkeypatch.setattr(\"requests.get\", fake_get)`. Not permitted: `mock.patch(\"build_backend.module.helper\", return_value=1)`.\n  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.\n    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.\n  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.\n- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.\n- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.\n</rules>\n\n<environment>\nYou work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.\n\n- /testbed: the repository before either patch. Do not modify it.\n- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.\n- /work: your working directory.\n- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/plugins/test_difftest.py (so the repository's conftest files apply), runs it with `pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.\n</environment>\n\n<finishing>\nWhen /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:\n\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED\n\nIf you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:\n\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND\n\nYou cannot continue working after this command.\n</finishing>\n"
     },
     {
-      "role": "exit",
-      "content": "litellm.RateLimitError: RateLimitError: OpenAIException - {\n  \"error\": {\n    \"code\": \"organization_spend_limit_exceeded\",\n    \"message\": \"Your organization has reached its configured enforced spend limit. Update your limit at https://platform.openai.com/settings/organization/limits.\",\n    \"param\": null,\n    \"type\": \"insufficient_quota\"\n  }\n}",
+      "content": "I\u2019ll test through the public `streams()` method with mocked HTTP responses, covering live extraction, API error handling, and video extraction. I\u2019ll document the differences before writing the tests.",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "index": 0,
+          "function": {
+            "arguments": "{\"command\":\"mkdir -p /work && ls -la /work && python - <<'PY'\\nimport importlib.util\\nfor name in ('requests_mock', 'streamlink', 'pytest'):\\n    print(name, importlib.util.find_spec(name))\\nPY\"}",
+            "name": "bash"
+          },
+          "id": "call_8354e53fcdad43888ec4cb50bc7caacc",
+          "type": "function"
+        }
+      ],
+      "function_call": null,
+      "reasoning_items": [
+        {
+          "type": "reasoning",
+          "id": "rs_011021c7df5e51cc006b301b1be49887d196588a55297111c7",
+          "encrypted_content": "gAAAAABrMBsb1VfOEpQ7Q7Bb5Dm-M0vWTqtKVTwW8Wntu6mXeVpu7_RBYHcvdqrMsV5GOmPqgXSTSFwzXh20XJjrMII0fAzaQtNNXA4F66tICRdRMrpMfiAh5yqiDIC6QKSeyqM1jAHWJ-i3VG6T6APhIq1Cswrpp2pJ1IAA5dMUFziEIm3Vnw35TCE0ucM4KZaWW0yWUq4_0TmF-krBVGTo6J7wtAj5VPegr9TDx71An9TfalN7g-_umxrKZ_t8rm2X55Y3plj0s5HOielF5B55q84l15eEVlbCpAWcDlwej_zkdy8AHB2jYmei3HDVcUrEvsWt53tIX8U803N-wrUGgTL02xWYaij_5CVbV-M6naeMsC9b_LndSumI4TTfhxC3v9b9J7FDmJ-YJPq9POG_ddEE2ViYhjgyaHfv_WT15mv5sGs8NsjW3APLBMmqUCzZPpv9l8_me4cTDqnyx--KWzIWbScDzqddKds9ykLyLmumRnCfsZPPvtthkLPJAoXLeE9vBwJLHSU-huIPMLMT9-t0G08vum3j8sG_oA1qZltTD4aZbaLlKjqNJi3bIm0nufgbTLmyC0PpaVQv5YgqUAB_FGp4afpGh9oYeuS-Mgci7XhrIFe8JoZjIa3W3maimBBEXBXd__K4nwq4pqhWflo_JhtM-bMuZjul_rpfVXu21rOz7r7YYFuziF0X8EY6J2bmGZLoeUSdCY5kysFJgBVKtyGU9eGDaCcmicvZQq5G8DcgOI1nClmEKz1VTzgzr-MUg16H-IXpc4GNMgEjYzJo-INwzOHUb8GG_BQYcCKxba020OA_Qkgy3IB9z0a1mDYV_Vy2VJP1Lmsl_Jv5UEnl6yUyqhpB1Xv3IaOjyYlJ3tQewbg-iG9mR8Rphfk6LBh3yyELCIwBFXFmWJUzp406nnoIfsZMxPO9zk2fEKAor0iYT61ogo9u3mu_ZGTY2niQ91N_y1U1fM-rgWUozLFw00mlcouV6216OrGncd6myRkOak2N6Rxi-F1Wb3wYRu913qyLAEAz1y4QCgkUKxGU-e76sTVDN5uW7j6xNS6KK2ASyssgXson0KfOmWVNfT8azpX1Vd939QuMPqavdX72GDt6fWgccVzLu-IuBUQe6YQ8PqyQ8BbN1xmWPz_tdcO-ijWEenOAWmx2vcEUJopp0o2L4l9xVrDeFK1w_IKzTUsZ6VhnbbTZ7rqF3L1vSh2oq1YmQWjSFqYUbjAiqHScE8q-fUOfYkLlwe0Pb7W0oY-wRviAfc4OQswRKvWfXcPVPcZD-kf21Rfdz4kDJPzmcIxZU_xb0_Q2RVFLRfMaNayHAbc8OtPv3WvscRyu-4VsIArS4ACoQD1GA0tYojqEH2lRL-m4XqxOSCR0A8E061QFLShEb_kzisXv1xhneNCQ09nXGxvYJaWXrgAk85qvRlUQYLojXnB20S8dWFAH42KO0HCqaVI87OmprABJUvKS7XE-eMRDD7D8gBA9BXGk9svMsgAE3GmCgCZteor4bzoCRSxU26FnfFV_agJwoO34eV-P53AD4pJSUVZfDi_WE_SRFq5k8Qjm_5PQbgMBa29StzMYhknTA0cGTS5W3ujgByGjD5zukzUsDSrdJ9_j_3ggNSYPXOTu1q87f_fDulJ33dxVcXPGC1mcuL8LN_GrthLuDfr6ziLy_PdmRBIRTdbL_b9Z_GrDjBQeokEbfK23iA19Btl8qsGnYTa_BqvyVhHTj1m48V2LTwITU2Kb1-9dunFvKpp0EJ7Hjm_0CgiS02VjYvV6AW5EHzjnGHlDaClstcPWfcL7cVQsSKR-22uhd124nGdXeMBRG7gisZytovIJMjM67JRuRVi_egqtjHtB8d5kNAuu9o8jU1bz8496lStl_7NeSwnQqf6UDUOVrNsijDGcYRb_356aiPbh_T_D7Mm9sZxMhpVAJ5CjbQcOe2OF3Vujn3Jf4Oo3PFoTzpbqDT7nuoQlXVs2hb_8QjHzpWeoBfJ_nIGd2XMKutUXTa2flQQdWuH68iHytJkgZDmHGpBzkaV4yyTIjVp7L7tjTRjsrEkmM5fJOl1AUhEsBGMNh1diZrwZJjRV6NJB5jiPmtFgddCvCB7hAhjVcAASO1k4DCfxggPB8o4iHWbf2lnJJZrJ1ePSIFDHREOemvjXz6YRbdIWu9rJrez0mGuiufP7Hv_noblRemtOojdGKb3pmxtPD86LcmR08p9w8IpAJ9hS0piT6yI0EMnB6aChAuVWYHfdoDF-RhTbRwnoMZ3VJUzK20xpBPBGiFxq4-rBLapTTg6yZNsErMfkaLrIGn0KFWUufAyjYZmV9wIU53XfgN9-1wnSRA2URQB_E4C5ynIOeXipFDfdL8zFCbg_WYeU1NkSA3KKehYrXLmJuRFAurowbHO6aAVIyWO_z39W9loPZlt0l-LSXNtp-YYkFOzRf4exDScxAmpbqxXD1j11MnhhnpXswIQUZtKParooa1Q0LQL4eA_rXt_Qo4v5yxU8AaCA2RQNoLh7Ho-VY-l_XxJMnSvCM6kifrWkcIuKumNi0LHmroNOHyUOrTfT10IpP5vLRVIlHVrhq9Dd442unzQvbv9x2gmiXUEpSuqZ-toeIWHFrGM4O7YiwGs4gXbMXedyWO6r4b01-MGwV50GrRPqfPjLHFfSgxNuyyYXzUttOU0REGKoMoGhkr3Uk6rSSMp-x1ATvboJJe1nbtXDXGFF1TmBiFJOGwc1Ag24AwgZVQxh0HJDckiBizLQQfs_56OCit64TbTef48hjixH356Z2nRnWA8BqBEYYPp_kVldq2vslnKt1sonwResxoa_xolrzo5pBJPcGqcz_HGLlg-40U61K-heghXa5wReJnF92FD_jKdOt_y-PHv77jkRDqlm9CJ_GUo3up9S796Y-vrSKvDOtMECH2LZrdvqaDVkzm2_M89sDQ2zcal1_pfstjv1WqJprHt2zc_LoCk_BmOfZh-qQHHP7tZIfg0ODTtoxGkAAAyMjUVPZ8Epw2YL7ExpL9Lq0r7ojVtJ-q-TZFtMGSo01n5mhmR9xOv0x_nkavX8Mn-odW9ABWsmwKa21RBY6dPXw-oGY7FdjkcQGhircyqKg8nhiibCaz9z-7OROBJ-JBoXFHUn5jBwIOrC_zeVPm9kB8oE4725LeKrskAX9TWs_SaBg19W_5rVFnHqKu_0XEEBHgpcMVvlvVRU-EZZSp-o9CFRm2QMhfLI7UQo1MlpaqHSGEu9oyGC41D9iT-3BzTk6aGrZ8wtvCVGZ_b6oN8NOVQ9tTW9r--_tlkzcaARnfapb48v8zFd_fHvre12VGGxT9tfNazx4GeBwS5xFlaN5pgiCGHkVQUUD2QAiwTXEI7SUcYKK_kuG4YGM-eL2DONlYOSfjCzPR1GtsWk-H_sUkkzT7q6SOM7lCtwV0C6kX3FeYNoakODZfRunaFGV6eu_4yH0txFDkQZlQDCyQt9BaEhPeJvApR1ng-0QGM1xjSwgZ66pgL5MrPj6hMmGEBIjLE-NUoOfpXUcI68b2pgRrNMT-u6Js8vMzUtHQmDHUjGnAy4NBcwQfmqFQwpG2TEt8ruPUtn9EPlXjazo4jdH_Fzoh3GWJQjJ_Mbpg2dbQkW_QwPC0qwJ-0oLy3Zj79LiyUGypmciksJEGWU01zA_VjQTVa0c9LbWhdD5HQhcyTK7fgOY2fynUkL5WV_hkL3QJH0wpM55BC9mdaNHc196hXV2VTvUA0h0AFVLa1kTcogN07R79h-JSFy57nFLehOJL8xBZZVbbyGF-il9k02Qo-gGpVNF3Sqm0NR-K792Y-tusK9IsaiZv4cLeeHywOnVUf2sOHGL6-3G_9ZJc3Nri-jvgedDE_eLz-WUhaCoMcHNYWw1vpMaNcFbcgE9ms7qBrjyLysjJzb69QL0u5KffOMVGBAnffDsN-ihaSSSLRwqF0PW4bRRBgZ6cF-OrJtlRXPmPB9V_nB4bllcyHdOe32S2MSGOj0nu4a1NLxcjQ0SGvjrNl7TwG3u5Kuz9LPlN6FHOf6uGMC78L1Aq8ur731Oh1syH4JyD2goXoWBXSkE6ZP69qIbIqC97xBR6F01acirfDEgNW3wNcOLZz2Dq2aMuRTxhytcmUqhOeX0m2iXezet5v4hh859MIpsDRemVf4EfWi6HrK56qDMfDJIZ9y5is4NKDr07xO1fXNGoW6fVQ8bC_38kKnre9-uSK4tS0Hzx2exFvAV4sSJgUBuD-H6RB5O1BB7W2QxQ1-iVYaFilMFsaJzFEppME_MxX1OM47V3nOepUGWmw2pPLUx2mblkZsGwc5ZQwqcaOIEH0IjMF81L5S7vTPnuB_N0CcjyNRp3OYlSuXxN58bOb1OSeYPSm4J5FAeBaUjkWBTJfbZSUBEnaqCgRhTgz1yFx8p0yDp53ChyZCgnctYE42Qw1Eqj4WFg77XWSgZuQh2Ndz-sBqoUCJHJiOYxImBLwlNzlUWztgBSux4UBfYscV_vdf5uBQjqa4qtcbOUlERDabpsFnsF-jQPFNARseOe62-fZuUarlMcjHNz2xDJRl9utIqqeZLJNJGNM4sw-CEcM0iLvRoCrmydv6w3KTStIYqonuYo_hgjxZLGifWD8HGQAfN9YirZHqrs8njAiU-xUFGBY_w35E_GVBdEEBg86dJDREL_N3kxwQ1v9ato0k0aXcVOWLrRmr5i98AwC94eNcjd85J9r7L_cGY1f9CVzetQJP8owfvWa0ENocWI5tUUmHRAYXpB2YDZenbBz0g9C-T97VW2EXsLgamZOIvMJqeL5Nr9RxYgiHw8LwxD1FRoeWS3YvN9g05f7cSyKC9st58nAS8gwMBgOEd2ia9ZexcfkJFs5d_2PIW_Ax1Z7wYDcBN_-YSJ3uonSCW3kNXmB-P1OyUryCPkxw_D72CdfFYkEnQeTyjbp1f-OID55r23v0imH0YRdPxQasXfq_QAKc5sRH1rypkBn9F7d01yqs6JTAUJPgT66JnYjMn52q7Z257y_7b7b0HyF-CzWkUSUoSSfSLanqNaFEet5fNDy1Wo3B3N8k",
+          "summary": []
+        }
+      ],
+      "provider_specific_fields": {
+        "phase": "commentary",
+        "openai_responses_replay": {
+          "version": 1,
+          "items": [
+            {
+              "type": "reasoning",
+              "index": 0
+            },
+            {
+              "type": "message",
+              "parts": [
+                199
+              ],
+              "phase": "commentary"
+            },
+            {
+              "type": "function_call",
+              "index": 0
+            }
+          ],
+          "checksum": "9d6a09033b5611864bd9e6c059e0dcde3c2f8b136ad7f1dc4b13025e0477abe4"
+        }
+      },
       "extra": {
-        "exit_status": "RateLimitError",
-        "submission": "",
-        "exception_str": "litellm.RateLimitError: RateLimitError: OpenAIException - {\n  \"error\": {\n    \"code\": \"organization_spend_limit_exceeded\",\n    \"message\": \"Your organization has reached its configured enforced spend limit. Update your limit at https://platform.openai.com/settings/organization/limits.\",\n    \"param\": null,\n    \"type\": \"insufficient_quota\"\n  }\n}",
-        "traceback": "Traceback (most recent call last):\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/custom_httpx/llm_http_handler.py\", line 3143, in response_api_handler\n    response = sync_httpx_client.post(\n               ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/custom_httpx/http_handler.py\", line 1721, in post\n    _raise_masked_sync_error(e, stream)\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/custom_httpx/http_handler.py\", line 586, in _raise_masked_sync_error\n    raise MaskedHTTPStatusError(e, message=_text, text=_text) from None\nlitellm.llms.custom_httpx.http_handler.MaskedHTTPStatusError: Client error '429 Too Many Requests' for url 'https://api.openai.com/v1/responses'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/responses/main.py\", line 1836, in responses\n    response = base_llm_http_handler.response_api_handler(\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/custom_httpx/llm_http_handler.py\", line 3150, in response_api_handler\n    raise self._handle_error(\n          ^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/custom_httpx/llm_http_handler.py\", line 6842, in _handle_error\n    provider_error: Final = provider_config.get_error_class(\n                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/llms/base_llm/responses/transformation.py\", line 285, in get_error_class\n    raise BaseLLMException(\nlitellm.llms.base_llm.chat.transformation.BaseLLMException: {\n  \"error\": {\n    \"code\": \"organization_spend_limit_exceeded\",\n    \"message\": \"Your organization has reached its configured enforced spend limit. Update your limit at https://platform.openai.com/settings/organization/limits.\",\n    \"param\": null,\n    \"type\": \"insufficient_quota\"\n  }\n}\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/agents/default.py\", line 98, in run\n    self.step()\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/agents/default.py\", line 128, in step\n    return self.execute_actions(self.query())\n                                ^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/agents/default.py\", line 149, in query\n    message = self.model.query(self.messages)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/models/litellm_model.py\", line 82, in query\n    for attempt in retry(logger=logger, abort_exceptions=self.abort_exceptions):\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/tenacity/__init__.py\", line 514, in __iter__\n    do = self.iter(retry_state=retry_state)\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/tenacity/__init__.py\", line 440, in iter\n    result = action(retry_state)\n             ^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/tenacity/__init__.py\", line 482, in exc_check\n    retry_exc.reraise()\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/tenacity/__init__.py\", line 216, in reraise\n    raise self.last_attempt.result()\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/concurrent/futures/_base.py\", line 449, in result\n    return self.__get_result()\n           ^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/concurrent/futures/_base.py\", line 401, in __get_result\n    raise self._exception\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/models/litellm_model.py\", line 84, in query\n    response = self._query(self._prepare_messages_for_api(messages), **kwargs)\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/src/minisweagent/models/litellm_model.py\", line 66, in _query\n    return litellm.completion(\n           ^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/chat_completions/dispatch.py\", line 118, in completion\n    return _DISPATCH.run(\n           ^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/rust_bridge/dispatch.py\", line 72, in run\n    return python(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/utils.py\", line 2296, in wrapper\n    raise e\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/utils.py\", line 2147, in wrapper\n    result = original_function(*args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/main.py\", line 6676, in completion\n    raise exception_type(\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/main.py\", line 6391, in completion\n    return responses_api_bridge.completion(  # pyright: ignore[reportReturnType]  # bridge returns a coroutine on the acompletion path; awaited by the async caller\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/completion_extras/litellm_responses_transformation/handler.py\", line 205, in completion\n    result: Final = responses(\n                    ^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/responses/dispatch.py\", line 137, in responses\n    return _DISPATCH.run(\n           ^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/rust_bridge/dispatch.py\", line 72, in run\n    return python(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/utils.py\", line 2296, in wrapper\n    raise e\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/utils.py\", line 2147, in wrapper\n    result = original_function(*args, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/responses/main.py\", line 1867, in responses\n    raise litellm.exception_type(\n          ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/litellm_core_utils/exception_mapping_utils.py\", line 2915, in exception_type\n    raise e  # it's already mapped\n    ^^^^^^^\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/litellm_core_utils/exception_mapping_utils.py\", line 2660, in exception_type\n    _map_openai_exception(\n  File \"/home/rambod/workbench/projects/swe-exp-1/mini-swe-agent-live/.venv/lib/python3.12/site-packages/litellm/litellm_core_utils/exception_mapping_utils.py\", line 543, in _map_openai_exception\n    raise RateLimitError(\nlitellm.exceptions.RateLimitError: litellm.RateLimitError: RateLimitError: OpenAIException - {\n  \"error\": {\n    \"code\": \"organization_spend_limit_exceeded\",\n    \"message\": \"Your organization has reached its configured enforced spend limit. Update your limit at https://platform.openai.com/settings/organization/limits.\",\n    \"param\": null,\n    \"type\": \"insufficient_quota\"\n  }\n}\n"
+        "actions": [
+          {
+            "command": "mkdir -p /work && ls -la /work && python - <<'PY'\nimport importlib.util\nfor name in ('requests_mock', 'streamlink', 'pytest'):\n    print(name, importlib.util.find_spec(name))\nPY",
+            "tool_call_id": "call_8354e53fcdad43888ec4cb50bc7caacc"
+          }
+        ],
+        "response": {
+          "id": "resp_011021c7df5e51cc006b301b1581c087d1beb4c7c231cac8c4",
+          "created": 1798314773,
+          "model": "gpt-6.1-sol",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "index": 0,
+              "message": {
+                "content": "I\u2019ll test through the public `streams()` method with mocked HTTP responses, covering live extraction, API error handling, and video extraction. I\u2019ll document the differences before writing the tests.",
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"command\":\"mkdir -p /work && ls -la /work && python - <<'PY'\\nimport importlib.util\\nfor name in ('requests_mock', 'streamlink', 'pytest'):\\n    print(name, importlib.util.find_spec(name))\\nPY\"}",
+                      "name": "bash"
+                    },
+                    "id": "call_8354e53fcdad43888ec4cb50bc7caacc",
+                    "type": "function"
+                  }
+                ],
+                "function_call": null,
+                "reasoning_items": [
+                  {
+                    "type": "reasoning",
+                    "id": "rs_011021c7df5e51cc006b301b1be49887d196588a55297111c7",
+                    "encrypted_content": "gAAAAABrMBsb1VfOEpQ7Q7Bb5Dm-M0vWTqtKVTwW8Wntu6mXeVpu7_RBYHcvdqrMsV5GOmPqgXSTSFwzXh20XJjrMII0fAzaQtNNXA4F66tICRdRMrpMfiAh5yqiDIC6QKSeyqM1jAHWJ-i3VG6T6APhIq1Cswrpp2pJ1IAA5dMUFziEIm3Vnw35TCE0ucM4KZaWW0yWUq4_0TmF-krBVGTo6J7wtAj5VPegr9TDx71An9TfalN7g-_umxrKZ_t8rm2X55Y3plj0s5HOielF5B55q84l15eEVlbCpAWcDlwej_zkdy8AHB2jYmei3HDVcUrEvsWt53tIX8U803N-wrUGgTL02xWYaij_5CVbV-M6naeMsC9b_LndSumI4TTfhxC3v9b9J7FDmJ-YJPq9POG_ddEE2ViYhjgyaHfv_WT15mv5sGs8NsjW3APLBMmqUCzZPpv9l8_me4cTDqnyx--KWzIWbScDzqddKds9ykLyLmumRnCfsZPPvtthkLPJAoXLeE9vBwJLHSU-huIPMLMT9-t0G08vum3j8sG_oA1qZltTD4aZbaLlKjqNJi3bIm0nufgbTLmyC0PpaVQv5YgqUAB_FGp4afpGh9oYeuS-Mgci7XhrIFe8JoZjIa3W3maimBBEXBXd__K4nwq4pqhWflo_JhtM-bMuZjul_rpfVXu21rOz7r7YYFuziF0X8EY6J2bmGZLoeUSdCY5kysFJgBVKtyGU9eGDaCcmicvZQq5G8DcgOI1nClmEKz1VTzgzr-MUg16H-IXpc4GNMgEjYzJo-INwzOHUb8GG_BQYcCKxba020OA_Qkgy3IB9z0a1mDYV_Vy2VJP1Lmsl_Jv5UEnl6yUyqhpB1Xv3IaOjyYlJ3tQewbg-iG9mR8Rphfk6LBh3yyELCIwBFXFmWJUzp406nnoIfsZMxPO9zk2fEKAor0iYT61ogo9u3mu_ZGTY2niQ91N_y1U1fM-rgWUozLFw00mlcouV6216OrGncd6myRkOak2N6Rxi-F1Wb3wYRu913qyLAEAz1y4QCgkUKxGU-e76sTVDN5uW7j6xNS6KK2ASyssgXson0KfOmWVNfT8azpX1Vd939QuMPqavdX72GDt6fWgccVzLu-IuBUQe6YQ8PqyQ8BbN1xmWPz_tdcO-ijWEenOAWmx2vcEUJopp0o2L4l9xVrDeFK1w_IKzTUsZ6VhnbbTZ7rqF3L1vSh2oq1YmQWjSFqYUbjAiqHScE8q-fUOfYkLlwe0Pb7W0oY-wRviAfc4OQswRKvWfXcPVPcZD-kf21Rfdz4kDJPzmcIxZU_xb0_Q2RVFLRfMaNayHAbc8OtPv3WvscRyu-4VsIArS4ACoQD1GA0tYojqEH2lRL-m4XqxOSCR0A8E061QFLShEb_kzisXv1xhneNCQ09nXGxvYJaWXrgAk85qvRlUQYLojXnB20S8dWFAH42KO0HCqaVI87OmprABJUvKS7XE-eMRDD7D8gBA9BXGk9svMsgAE3GmCgCZteor4bzoCRSxU26FnfFV_agJwoO34eV-P53AD4pJSUVZfDi_WE_SRFq5k8Qjm_5PQbgMBa29StzMYhknTA0cGTS5W3ujgByGjD5zukzUsDSrdJ9_j_3ggNSYPXOTu1q87f_fDulJ33dxVcXPGC1mcuL8LN_GrthLuDfr6ziLy_PdmRBIRTdbL_b9Z_GrDjBQeokEbfK23iA19Btl8qsGnYTa_BqvyVhHTj1m48V2LTwITU2Kb1-9dunFvKpp0EJ7Hjm_0CgiS02VjYvV6AW5EHzjnGHlDaClstcPWfcL7cVQsSKR-22uhd124nGdXeMBRG7gisZytovIJMjM67JRuRVi_egqtjHtB8d5kNAuu9o8jU1bz8496lStl_7NeSwnQqf6UDUOVrNsijDGcYRb_356aiPbh_T_D7Mm9sZxMhpVAJ5CjbQcOe2OF3Vujn3Jf4Oo3PFoTzpbqDT7nuoQlXVs2hb_8QjHzpWeoBfJ_nIGd2XMKutUXTa2flQQdWuH68iHytJkgZDmHGpBzkaV4yyTIjVp7L7tjTRjsrEkmM5fJOl1AUhEsBGMNh1diZrwZJjRV6NJB5jiPmtFgddCvCB7hAhjVcAASO1k4DCfxggPB8o4iHWbf2lnJJZrJ1ePSIFDHREOemvjXz6YRbdIWu9rJrez0mGuiufP7Hv_noblRemtOojdGKb3pmxtPD86LcmR08p9w8IpAJ9hS0piT6yI0EMnB6aChAuVWYHfdoDF-RhTbRwnoMZ3VJUzK20xpBPBGiFxq4-rBLapTTg6yZNsErMfkaLrIGn0KFWUufAyjYZmV9wIU53XfgN9-1wnSRA2URQB_E4C5ynIOeXipFDfdL8zFCbg_WYeU1NkSA3KKehYrXLmJuRFAurowbHO6aAVIyWO_z39W9loPZlt0l-LSXNtp-YYkFOzRf4exDScxAmpbqxXD1j11MnhhnpXswIQUZtKParooa1Q0LQL4eA_rXt_Qo4v5yxU8AaCA2RQNoLh7Ho-VY-l_XxJMnSvCM6kifrWkcIuKumNi0LHmroNOHyUOrTfT10IpP5vLRVIlHVrhq9Dd442unzQvbv9x2gmiXUEpSuqZ-toeIWHFrGM4O7YiwGs4gXbMXedyWO6r4b01-MGwV50GrRPqfPjLHFfSgxNuyyYXzUttOU0REGKoMoGhkr3Uk6rSSMp-x1ATvboJJe1nbtXDXGFF1TmBiFJOGwc1Ag24AwgZVQxh0HJDckiBizLQQfs_56OCit64TbTef48hjixH356Z2nRnWA8BqBEYYPp_kVldq2vslnKt1sonwResxoa_xolrzo5pBJPcGqcz_HGLlg-40U61K-heghXa5wReJnF92FD_jKdOt_y-PHv77jkRDqlm9CJ_GUo3up9S796Y-vrSKvDOtMECH2LZrdvqaDVkzm2_M89sDQ2zcal1_pfstjv1WqJprHt2zc_LoCk_BmOfZh-qQHHP7tZIfg0ODTtoxGkAAAyMjUVPZ8Epw2YL7ExpL9Lq0r7ojVtJ-q-TZFtMGSo01n5mhmR9xOv0x_nkavX8Mn-odW9ABWsmwKa21RBY6dPXw-oGY7FdjkcQGhircyqKg8nhiibCaz9z-7OROBJ-JBoXFHUn5jBwIOrC_zeVPm9kB8oE4725LeKrskAX9TWs_SaBg19W_5rVFnHqKu_0XEEBHgpcMVvlvVRU-EZZSp-o9CFRm2QMhfLI7UQo1MlpaqHSGEu9oyGC41D9iT-3BzTk6aGrZ8wtvCVGZ_b6oN8NOVQ9tTW9r--_tlkzcaARnfapb48v8zFd_fHvre12VGGxT9tfNazx4GeBwS5xFlaN5pgiCGHkVQUUD2QAiwTXEI7SUcYKK_kuG4YGM-eL2DONlYOSfjCzPR1GtsWk-H_sUkkzT7q6SOM7lCtwV0C6kX3FeYNoakODZfRunaFGV6eu_4yH0txFDkQZlQDCyQt9BaEhPeJvApR1ng-0QGM1xjSwgZ66pgL5MrPj6hMmGEBIjLE-NUoOfpXUcI68b2pgRrNMT-u6Js8vMzUtHQmDHUjGnAy4NBcwQfmqFQwpG2TEt8ruPUtn9EPlXjazo4jdH_Fzoh3GWJQjJ_Mbpg2dbQkW_QwPC0qwJ-0oLy3Zj79LiyUGypmciksJEGWU01zA_VjQTVa0c9LbWhdD5HQhcyTK7fgOY2fynUkL5WV_hkL3QJH0wpM55BC9mdaNHc196hXV2VTvUA0h0AFVLa1kTcogN07R79h-JSFy57nFLehOJL8xBZZVbbyGF-il9k02Qo-gGpVNF3Sqm0NR-K792Y-tusK9IsaiZv4cLeeHywOnVUf2sOHGL6-3G_9ZJc3Nri-jvgedDE_eLz-WUhaCoMcHNYWw1vpMaNcFbcgE9ms7qBrjyLysjJzb69QL0u5KffOMVGBAnffDsN-ihaSSSLRwqF0PW4bRRBgZ6cF-OrJtlRXPmPB9V_nB4bllcyHdOe32S2MSGOj0nu4a1NLxcjQ0SGvjrNl7TwG3u5Kuz9LPlN6FHOf6uGMC78L1Aq8ur731Oh1syH4JyD2goXoWBXSkE6ZP69qIbIqC97xBR6F01acirfDEgNW3wNcOLZz2Dq2aMuRTxhytcmUqhOeX0m2iXezet5v4hh859MIpsDRemVf4EfWi6HrK56qDMfDJIZ9y5is4NKDr07xO1fXNGoW6fVQ8bC_38kKnre9-uSK4tS0Hzx2exFvAV4sSJgUBuD-H6RB5O1BB7W2QxQ1-iVYaFilMFsaJzFEppME_MxX1OM47V3nOepUGWmw2pPLUx2mblkZsGwc5ZQwqcaOIEH0IjMF81L5S7vTPnuB_N0CcjyNRp3OYlSuXxN58bOb1OSeYPSm4J5FAeBaUjkWBTJfbZSUBEnaqCgRhTgz1yFx8p0yDp53ChyZCgnctYE42Qw1Eqj4WFg77XWSgZuQh2Ndz-sBqoUCJHJiOYxImBLwlNzlUWztgBSux4UBfYscV_vdf5uBQjqa4qtcbOUlERDabpsFnsF-jQPFNARseOe62-fZuUarlMcjHNz2xDJRl9utIqqeZLJNJGNM4sw-CEcM0iLvRoCrmydv6w3KTStIYqonuYo_hgjxZLGifWD8HGQAfN9YirZHqrs8njAiU-xUFGBY_w35E_GVBdEEBg86dJDREL_N3kxwQ1v9ato0k0aXcVOWLrRmr5i98AwC94eNcjd85J9r7L_cGY1f9CVzetQJP8owfvWa0ENocWI5tUUmHRAYXpB2YDZenbBz0g9C-T97VW2EXsLgamZOIvMJqeL5Nr9RxYgiHw8LwxD1FRoeWS3YvN9g05f7cSyKC9st58nAS8gwMBgOEd2ia9ZexcfkJFs5d_2PIW_Ax1Z7wYDcBN_-YSJ3uonSCW3kNXmB-P1OyUryCPkxw_D72CdfFYkEnQeTyjbp1f-OID55r23v0imH0YRdPxQasXfq_QAKc5sRH1rypkBn9F7d01yqs6JTAUJPgT66JnYjMn52q7Z257y_7b7b0HyF-CzWkUSUoSSfSLanqNaFEet5fNDy1Wo3B3N8k",
+                    "summary": []
+                  }
+                ],
+                "provider_specific_fields": {
+                  "phase": "commentary",
+                  "openai_responses_replay": {
+                    "version": 1,
+                    "items": [
+                      {
+                        "type": "reasoning",
+                        "index": 0
+                      },
+                      {
+                        "type": "message",
+                        "parts": [
+                          199
+                        ],
+                        "phase": "commentary"
+                      },
+                      {
+                        "type": "function_call",
+                        "index": 0
+                      }
+                    ],
+                    "checksum": "9d6a09033b5611864bd9e6c059e0dcde3c2f8b136ad7f1dc4b13025e0477abe4"
+                  }
+                }
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 312,
+            "prompt_tokens": 3972,
+            "total_tokens": 4284,
+            "completion_tokens_details": {
+              "audio_tokens": null,
+              "reasoning_tokens": 195,
+              "text_tokens": null,
+              "image_tokens": null
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": null,
+              "cache_write_tokens": 3969,
+              "cached_tokens": 0,
+              "image_tokens": null,
+              "text_tokens": null,
+              "video_tokens": null,
+              "initial_prompt_tokens": null,
+              "cache_creation_tokens": 3969,
+              "cache_creation_token_details": {
+                "ephemeral_5m_input_tokens": null,
+                "ephemeral_30m_input_tokens": 3969,
+                "ephemeral_1h_input_tokens": null,
+                "ephemeral_12h_input_tokens": 0
+              }
+            }
+          },
+          "billing": {
+            "payer": "developer"
+          },
+          "frequency_penalty": 0.0,
+          "input_transformations": [],
+          "presence_penalty": 0.0,
+          "service_tier": "default"
+        },
+        "cost": 0.013048500000000001,
+        "timestamp": 1798314781.848538
+      }
+    },
+    {
+      "content": "<returncode>0</returncode>\n<output>\ntotal 8\ndrwxrwxrwx 2 root root 4096 Dec 26 19:52 .\ndrwxr-xr-x 1 root root 4096 Dec 26 19:52 ..\nrequests_mock ModuleSpec(name='requests_mock', loader=<_frozen_importlib_external.SourceFileLoader object at 0x7f10edfb3640>, origin='/usr/local/lib/python3.9/site-packages/requests_mock/__init__.py', submodule_search_locations=['/usr/local/lib/python3.9/site-packages/requests_mock'])\nstreamlink ModuleSpec(name='streamlink', loader=<_frozen_importlib_external.SourceFileLoader object at 0x7f10edfb3190>, origin='/testbed/src/streamlink/__init__.py', submodule_search_locations=['/testbed/src/streamlink'])\npytest ModuleSpec(name='pytest', loader=<_frozen_importlib_external.SourceFileLoader object at 0x7f10edfb3640>, origin='/usr/local/lib/python3.9/site-packages/pytest/__init__.py', submodule_search_locations=['/usr/local/lib/python3.9/site-packages/pytest'])\n</output>",
+      "extra": {
+        "raw_output": "total 8\ndrwxrwxrwx 2 root root 4096 Dec 26 19:52 .\ndrwxr-xr-x 1 root root 4096 Dec 26 19:52 ..\nrequests_mock ModuleSpec(name='requests_mock', loader=<_frozen_importlib_external.SourceFileLoader object at 0x7f10edfb3640>, origin='/usr/local/lib/python3.9/site-packages/requests_mock/__init__.py', submodule_search_locations=['/usr/local/lib/python3.9/site-packages/requests_mock'])\nstreamlink ModuleSpec(name='streamlink', loader=<_frozen_importlib_external.SourceFileLoader object at 0x7f10edfb3190>, origin='/testbed/src/streamlink/__init__.py', submodule_search_locations=['/testbed/src/streamlink'])\npytest ModuleSpec(name='pytest', loader=<_frozen_importlib_external.SourceFileLoader object at 0x7f10edfb3640>, origin='/usr/local/lib/python3.9/site-packages/pytest/__init__.py', submodule_search_locations=['/usr/local/lib/python3.9/site-packages/pytest'])\n",
+        "returncode": 0,
+        "timestamp": 1798314782.0335724,
+        "exception_info": ""
+      },
+      "tool_call_id": "call_8354e53fcdad43888ec4cb50bc7caacc",
+      "role": "tool"
+    },
+    {
+      "content": "Patch 1 keeps the legacy live-detail workflow. Patch 2 instead reads live metadata directly from the room API, handles API error messages, and adds video-page extraction. I\u2019ll supply responses for both workflows so failures reflect these differences rather than missing HTTP mocks.",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "index": 0,
+          "function": {
+            "arguments": "{\"command\":\"cat > /work/analysis.md <<'EOF'\\n# Semantic differences and public-interface test plan\\n\\nThe supplied patches show different workflows, not just different request syntax.\\nAll tests will instantiate TikTok and call the public `streams()` method. Only\\nexternal HTTP traffic will be replaced, using requests-mock. No private methods,\\nprivate state, or project implementation replacements are needed.\\n\\n## Live extraction and dispatch: `_get_streams`, `_get_streams_live`\\n\\nPatch 1 obtains `data.user.roomId` from the room API, then uses the legacy\\nlive-detail and webcast-room-info endpoints. Patch 2 dispatches a live URL to\\n`_get_streams_live`, obtains `data.liveRoom` from the room API, and extracts streams\\nthere without the legacy requests. It also uses the channel as author, streamId\\nas ID, and special origin weighting. Patch 1 retains the legacy metadata and\\nweighting behavior. The test focuses on the different source of stream URLs:\\na room API response can contain both user.roomId and liveRoom stream data, while\\nthe legacy endpoints provide a different stream URL. This is accepted input for\\neach workflow and reveals which source the public stream result uses.\\n\\n## API response handling: `_query_api`\\n\\nThis helper exists only in Patch 2 and is reached through public live extraction.\\nIt validates statusCode == 0, or handles a message as an API failure. Patch 1\\nignores statusCode and message if data.user.roomId is valid. A response containing\\nan error status/message together with a room ID, with working legacy endpoints,\\ntherefore produces no streams in Patch 2 but live streams in Patch 1. This tests\\nAPI failure handling separately from successful live stream extraction.\\n\\n## Video extraction and dispatch: `_get_streams_video`, `_get_streams`\\n\\nPatch 2 recognizes /@channel/video/numeric-id URLs separately and reads the\\n__UNIVERSAL_DATA_FOR_REHYDRATION__ HTML script, returning a video download stream.\\nPatch 1's broader channel matcher accepts the same URL but runs live extraction.\\nProvide both a valid video page and valid live endpoint responses. The resulting\\npublic streams then distinguish video extraction from live extraction without\\nrelying on an absent mock, a missing private method, or a matcher implementation\\ninspection.\\n\\nEach helper added only by Patch 2 is covered indirectly through streams(). Tests\\nwill first be run to observe outputs, then assertions will use observed values.\\nEOF\\ncat > /work/test_diff.py <<'PY'\\nimport json\\n\\nimport requests_mock\\n\\nfrom streamlink import Streamlink\\nfrom streamlink.plugins.tiktok import TikTok\\n\\n\\nCHANNEL_URL = \\\"https://www.tiktok.com/@sample\\\"\\nROOM_API = \\\"https://www.tiktok.com/api-live/user/room\\\"\\nLEGACY_URL = \\\"https://media.example/legacy.flv\\\"\\nLIVE_URL = \\\"https://media.example/current.flv\\\"\\nVIDEO_URL = \\\"https://media.example/video.mp4\\\"\\n\\n\\ndef stream_data(url):\\n    return json.dumps({\\\"data\\\": {\\\"source\\\": {\\\"main\\\": {\\n        \\\"flv\\\": url,\\n        \\\"sdk_params\\\": json.dumps({\\\"vbitrate\\\": 1000000}),\\n    }}}})\\n\\n\\ndef register_legacy(http):\\n    http.get(\\\"https://www.tiktok.com/api/live/detail/\\\", json={\\n        \\\"status_code\\\": 0,\\n        \\\"LiveRoomInfo\\\": {\\\"status\\\": 2, \\\"title\\\": \\\"Legacy live\\\", \\\"ownerInfo\\\": {\\\"nickname\\\": \\\"Sample\\\"}},\\n    })\\n    http.get(\\\"https://webcast.tiktok.com/webcast/room/info/\\\", json={\\n        \\\"data\\\": {\\\"stream_url\\\": {\\\"live_core_sdk_data\\\": {\\n            \\\"pull_data\\\": {\\\"stream_data\\\": stream_data(LEGACY_URL)},\\n        }}},\\n    })\\n\\n\\ndef register_room(http, response):\\n    # The two patches differ in their trailing slash and query parameters.\\n    http.get(ROOM_API, json=response)\\n    http.get(ROOM_API + \\\"/\\\", json=response)\\n    register_legacy(http)\\n\\n\\ndef test_get_streams_live_uses_room_stream_data():\\n    \\\"\\\"\\\"Live extraction uses room-API stream data rather than legacy webcast data.\\\"\\\"\\\"\\n    with requests_mock.Mocker() as http:\\n        register_room(http, {\\n            \\\"statusCode\\\": 0,\\n            \\\"data\\\": {\\n                \\\"user\\\": {\\\"roomId\\\": \\\"123\\\"},\\n                \\\"liveRoom\\\": {\\n                    \\\"status\\\": 2, \\\"streamId\\\": \\\"456\\\", \\\"title\\\": \\\"Current live\\\",\\n                    \\\"streamData\\\": {\\\"pull_data\\\": {\\\"stream_data\\\": stream_data(LIVE_URL)}},\\n                },\\n            },\\n        })\\n        streams = TikTok(Streamlink(), CHANNEL_URL + \\\"/live\\\").streams()\\n        print(\\\"LIVE_RESULT\\\", {name: stream.url for name, stream in streams.items()})\\n\\n\\ndef test_query_api_error_message_stops_live_extraction():\\n    \\\"\\\"\\\"An API error message stops extraction even when a room ID is present.\\\"\\\"\\\"\\n    with requests_mock.Mocker() as http:\\n        register_room(http, {\\n            \\\"statusCode\\\": 1234,\\n            \\\"message\\\": \\\"Room unavailable\\\",\\n            \\\"data\\\": {\\\"user\\\": {\\\"roomId\\\": \\\"123\\\"}},\\n        })\\n        streams = TikTok(Streamlink(), CHANNEL_URL + \\\"/live\\\").streams()\\n        print(\\\"ERROR_RESULT\\\", {name: stream.url for name, stream in streams.items()})\\n\\n\\ndef test_get_streams_video_dispatches_to_video_page():\\n    \\\"\\\"\\\"A video URL yields the embedded download rather than the channel's live stream.\\\"\\\"\\\"\\n    page = {\\\"__DEFAULT_SCOPE__\\\": {\\\"webapp.video-detail\\\": {\\n        \\\"statusCode\\\": 0,\\n        \\\"itemInfo\\\": {\\\"itemStruct\\\": {\\n            \\\"author\\\": {\\\"uniqueId\\\": \\\"sample\\\"},\\n            \\\"video\\\": {\\\"downloadAddr\\\": VIDEO_URL},\\n        }},\\n    }}}\\n    url = CHANNEL_URL + \\\"/video/987654321\\\"\\n    with requests_mock.Mocker() as http:\\n        register_room(http, {\\\"data\\\": {\\\"user\\\": {\\\"roomId\\\": \\\"123\\\"}}})\\n        http.get(url, text=(\\n            '<html><head><script type=\\\"application/json\\\" '\\n            'id=\\\"__UNIVERSAL_DATA_FOR_REHYDRATION__\\\">'\\n            + json.dumps(page) + '</script></head></html>'\\n        ))\\n        streams = TikTok(Streamlink(), url).streams()\\n        print(\\\"VIDEO_RESULT\\\", {name: stream.url for name, stream in streams.items()})\\nPY\\ndifftest /work/test_diff.py\"}",
+            "name": "bash"
+          },
+          "id": "call_ursDfKQTSaW6A03Jxo1q5gC3",
+          "type": "function"
+        }
+      ],
+      "function_call": null,
+      "reasoning_items": [
+        {
+          "type": "reasoning",
+          "id": "rs_011021c7df5e51cc006b301b1ee95c87d1a452654cf57695d8",
+          "encrypted_content": "gAAAAABrMBs6PXRQ8fj6slpEpWkCsrK1LEYMxGTV3kYtYHbkKNoO00mBtRkKOLs382uZijl_tCpiozzxz_gWqUVq9_7SDZbGdXUq9YRwYHg8BqBdDzgFiwHFeRID9a-PCkapvS-7ngxLWc8gX8iJb3U9GpGwHcgKCEmih73K7U9OLYuK12eT6pqzvIU6IF0TDNXQbdnaH1K4Mq-1ACo3D3t0rifs5gf1jS4ZAoqF2TPgLFN_pG4qmE9k63tkwY2xKVm9PYaGr1DkivFo17Wk-TW4CvgUhx4F8S-6J_hp5QU-m0b0eM1xqmHKkjWSdcK4QgkSpoa8uwWBa8smWYO-sVTV8fC9usAqr7yK8WmhpOfnWMOQsPSf4ktIVIJSrpCcEj1AIebFuWujFW6H9wItoAMDkQpWxecFVjX4NMe5RBQU0mI3y6DfrwD9iVdi7qUDetRoBQVDrQ5GUwS1iBMKqTaZRvNBxdC-HFpdbtinEM_Ow2_sHikzXTgzSDzPYoMOg3sqUOqHGCBmPFVSMiFZOP8Rb82uivxyqUOOUGpMOYqv4c6qJxFDxJxsFWBgaONz1w6rKHitLDchoQuGcsJ1l4ACPR3FDWiGinp7Vcxlm_jm5tPBv93Cbhm_vIZdTEyKOZTwzR_gZIFpuxHGXdqn3IpaGVWYG3piiGV1UeSWKk9pTvyw7aHH8tXyTj7gme0YokJHl20zBk8CG5FH8fyXk3uq2u907IN_8g-EkZo7FIELWYtBDPxqiBUFdhLSq-HLBjDGWp838MoA9WkQzckAPgn4PuLIgvS5T_ENPl6OmS4-VejNuSAu5bNY8LTqSvb2deVY7Ef7yP3vi731DVFC4SFuCbTY6BCPeHHGWMBJMgR0XrSougVqfqHj8Z_vMZLuU_aXFd5xIna0YX4_2GG6_qYC7-5qGJPo-ZtNpk_97SlPKHwegMz1ZFUmIfm2qQQypKsnrKt69QwUwlsobuc233q4WF8b2lK8y86TIsJanWjV7m1Rlx0E8yALYGELzU6LB4RUtfoAXHeyX2KUv2DQop6q3Pnx-_cEQiURDOgFyCxlBl2qPj6ZbBGVFD3TOwHu1MqWLUxbRw1zmDfObeoZA3Dm176Er_cMxLN9WhAbw9DQtXlONItwXo0tDW1ypNxT6d0xD7tovmBGSXtb4b01SZD8LOi3fOsehe1xnQlRjWOGfCgwy1YhvFUClukJNjMUnQm5A1ogUfyOoggiYqYPyvucUV0ChCD9y9FUANR3pIVCcgCc6YWrGp-AnK0YJ5XWBPwEcXk1fGftT1VhkAEtCK_k2ZmfKoQ4c7ROrlK57aY---2I3wVvGQ18t_NAnigWIPKgy_AeKISMJscjG2bWPD9GPPmWlbIDKRDz-8kMqC0qRmLpwfqEwIMuRk0sXsxU3oldtPYi_NF7KgCpTT4kOjFaCDRi_ub-mCltTzEyJ5umXrnaZQBP1UxwhjGwhGuNajOCW5CZ1_Sr-NsPih-Vg6QMN-msgH8LHIOfqpCvQAGfk9O85Pio0Sblmn3TMJiieMjd4g8oDfQpKjTH_Ngj6dE87MH_v59MSD91xnYP-2n9CRp4DqlvD8-7FoZe4RvgPvcVRt50i0DCeXVOLXPFtXibYQl__I_gtKcVUodjpyoIrci3gh98c0kUoVfhup8hD42Ua-Kbc0PB31Vl0BidgDBVQukZcDW6I6zZNi6577TwU6PHW7L59VSzreC3TbE9Y3orSA5226tnLwrZYUPv_f0Bv7CzE9TRTMXIaQh9XGR404420rnBI90daACYrXbRAeIQzShwrtQCYqzyIHzPGuAk8GWiBCgpnA3Nj4LtzwT6EnbKT2yD27T5QL_B-O4NfKhrQ2OvPrkLglSzPh-7frQzP9cvMKJ8JehOnIBt37P0fW3gZzB3_ua4_LspztbVqWEySdbk_OKjAqLcqCz7Neiky1rPtUdBwH__4PTSvt1vhFeGu0N-kMsoQX3r6OmDMv6QPZgwmG9z08f6qVPBnZUXhEh1qnA50gTZVWUn-HbYtLkUOhP4BVMI8CknqYHbHw4QYHqiNGLfBC9cL6Em0BOiV34OGsTR6YUSMr_nzB1WzSR9vlg8RvVM_RdU1MBB1KqesisdIRCRU67te0VEsz3w6iPSHVqRcM3Gg3PT8Qjz-IbZ6By8095pER343yJ8WLyIyXqHzayXOoawC08S1hMLro74iBNvSgwHTbotIfxeCdOCGjHBgPa8VpEH35uA5X2OM6ulIMAY0WoKucVtS1qMyss1KaHUxcAiyUgyV3eZ8LgIgaLWatSp78AopYrDBfz_K2Xm1CW3vSdFqzIr3t-OPZ3lWkj2H27_RFB3gwdnHku09iD6r8aBeDmA7tS7eiijlx-yH89rIGOb9w0ruC9Au0376obeEPcN9oCQ4G9vtc5LsVQLBGo1POp3lKDrVyIW3ExYuUtb4k1RL0qLs2wAyVCwr9CUM9WmWjKwgXmsMIW0LBr9feNskcE0xSCj7Ycq0TofQODRYi4IpcrYGXK3U51PSp9LwJ2fF3cOi-neOsUfL9imY9H967yqbE4C7ClWoxfl9RCFp8gq12BsAsnWjRZq4vL-PkmOQoRw6DBN7m-zvud5QT2m_rknpy6lea6jviwJzgEX3xeTQVpzPWXx35fQBWLL9SQ1bVG-jAMjDdmwed7U0AcsrQRpBBRPVPe_nlElmGvmUz9W7Q5jGNRgIaNQwu2ocdlcWW43yMGHnFmQBmCzk4fldfUoHiGtFdI-88XSMAtWJxJ5-45bb7uvd9oaIEaO-mGAR-a26qGAEVKqHz-yPDDAUsC5Bkx9Zxut7PJdfKasd-EPg8oUJLewZorK4VBUhDvlBtUQF0LoRsicy3E21xyJkyq5rpaJwenJtDqAMvDOTeINbQVn1hsjp1v6Rx1DqkPmiF9luloQHT30A_EiHP_NEslYM0TNISrXADROjCqy99QEDUmkOL4adtc-ByBRktcaYmSNufcn5-FfIWCc2tN3HmoQFAUh_j2lUkZ7pNkR8OxaUuPPs7vxCz9X2qKZaIH1SMWe1YJymWkh5fIor7vRms2mcrGZ0NsrPBYGI7db-8hwiQE7TqUllYSANHnXe5tErui6NVXb3p31Jd7zbomokTqS_hE58o8UeKESL-c9qJVIo9eNe-0-2dHPSE7ZRwrup-xuiYxaa7n1hmHFcbZwWkgE8J7-3FqtF-M7s50JXvXi3zKDuY2kn5s20yEzrTOw4rul5nlDIJnu5Qs92qSUK4JOnGCmTUU977mhF0JskOGN3FK7QokKKH9kPQdWGWKowxf4S6YFBH-wAcO5FWmVfupPpaY_KAEL0cmR031ZDnAVQso8HG8zyVWHeHgdw7mPPTWhMzFSZ978FMt2v3DNI9L99s8Wd3-F6nhK2L6I8tKfd--pZAZOqr5B6YmMIqZUUS6mChT2aVGsVajXceOl0PwSZs2cfy1s2laewDFyeLb6J5sKQ34wBV3Y63c-93hccYGEl3DJw3i4VnS0ANXfXRfd0aaO3dqvwyGgHxbWNITNCCwJRpuc3t1Qv20-GNuLI08suSXZneHOED-Q7uLegwiT7Tb6urY7ruLy3jdfpCyErA2yxSpLYThRLWZ_4gMPCMaRNZ1_8m2kszhswUOLP98etHQE93mOn_rVgZX514V8zbmSkxjELEt5PNwuSNsHF11mU3t4pZuiW3TYXuzn7z7GgI87HMeM-bjoxcRlKs5ZfLDb6QT7PewoAvdIpcJKxfWUxxLIAHemNefnea_cWpsdz0wUoFfjbBTVONk6o-_CPlvcpxPCed_yzh2giPxQ2EU8X7XfQ8wcmKgYba5cKmMbwRVO6nKgWjYl_bTlw1lwa4MmFtRpy-GSombJs4rrjWRlq4z41q3sWMhs4_hIXf0brw1lR4OqQk5i3SWOsSF4IVCDb-3mT1YWRr4uFmG0JDPmL3Ht6CvNEIdWU_XZm-PRwGDen05QjoSn5usL3DrAigi1DiYCnB5ArGx8apLKpMi8Kqa1bDLlfXzaGNPEbY_po2MiNi6aFwmeqVxk1i-tprvtz60qTBbaca3Dedf8LP5XiPAJeVsnltBz7OSMr8O1N9SNYOtvWqbFkHq28OnQO6Df92iEPwxdtXvZdjV7M0nqHe9Jh3O4hyT5yMWPp8rg_Mg2FsX6iJhnWMv1pOJZjyFZ64_uGucvrzoOnh8pzgaRXCldV1dEwlBTtHrk043FLgDDuQbD-U4ZI9WKB3aUGvFMFRi4DiJqOxYXSvv30fpbw9olBdaQOAleGjyI2el1i5vHmj1OgdhlsyDAKxvcelV4_0AjPwvEGVNJKRq2Mf9jrCL6BaSVSahslMwjkxTtiJUoUPHxo2dPdpa8n22iKQwCU6DT7w1kvxs3u4v9Fdt9Qr7GIBhU-8HNNALnuAllOdph-nG9w3TpMpsQsVSHB_NZFol_YJsLWPmQCxqtQItuPy03yzkfQo2ETZ_jt9U0ijgdmpklwFUIe_o4F_Uv-gB9aU_xz5J6fUBmVad7g4f7y0qjhc_QwhtMPPklftKaaAUMfuiu9hgUG2beNi9PDZpHiWc0rGcLZv8-7U4yWyeSmpP3csmsV7ESWPjgQxHjJREvhqoxg0LRuRb9ehCyXpJCSfCMhNVKlU2hQx8UDIGT_GUGIhmMao5SAx6eeYTBS8XDtfcNZ0weQ7PgZsMaLuacPJPoHEe0KScNUONG_P2H4uNJixEpNOjDAVMIyScOzLw0hu4FbvkrZy0AMQSZoLc5D4dyiFefkIBC95GR_Z9xS67Sta9-FW8dWyasolrjUuye4q44sjFWYuQDpoVPiIOXazcJavWoomVv4UVGYeATRBNm_12Rjcd48pHIRk1_Qve8wml3At2QgEt7wqZdISCqlvxwp6-Dw88rfn4qrdjj-oZxhSRzwgZ02cYY9qjgCUz6DMpqxKjCRGcd-eY5DibOlEiSI3Yx0w6JUFV7h3k1om1ApQ_3MfpHWkA6OFzYWDAPjFZMPdixrZWW0WgePXwTXBlaMoQSmAOjrjxGYi-FqGGjj0oW9O2CegnmaXC96mlEWCBWRDlB1rEP7wlTW7PVM9c8zoIX8P0DAh3TNfm47Nn9OPr4gsc1UXuWXkiO3JLZOOXXIj2FxiBdPNXrq_hgAz6xE9sOOkKSCZ-Cemx2O5fJVm5XsAuJy0cLh4ACqXLo9eDlz1Aip8YJJGCFXXy0pwRgTdU2-y_7sP-n7DSfh9zNBpHasbVCQrwEw6J10d_98097A5zN5wOkW0knLYbtJqDmn5ncXGBVMRQV70BFX3r0SZD4yJJVJP1y_5SxndZgsYkmoiPqsZkWJ3SMrwdalAHK_3Q8MSneKISFna-Ts0-1FLpb27tI_L5ulSQIDcvcX0hoGrmzEOQVvmXJ5k4OAT3ofIXh243K6Nt0EfR3zlYhkb9jDNDnnbjt7qa3uqjaa94bZ82bRMWbD3RUrAOZcBOYxYZSv4d6mX-Ejy_pQTWJ3_8GDC8kmJVjs2X14hvOnteKfvKJ6XD8MVbm7D73zsHGbTNdp1Kcx_MnTOm7q0YuvEJ_Qo-zcl4t4FvW8F5d23UfHB86UzgCbcqE1ShVvOOcy97hYLSu5ORAZl13tDBjCzFIvoJ-WtsIJliZ0J-zUO8jrnqMmfYkm_S0vROiTsmw5A55oZXTU_PFxl8LQab5mrS-nNeePdBZMZe-uPsARkS83LWUXE9K-MyYcfcDWVgs0Hg8T6V6KRBpv_k1z2QrxY3VbMlLgPchxUUaLAEMEmSaLdsfFtYaTGLrnp-hfjcq7285EjpZvpg2JE-6YUsCluSE7qVfKyexRod_3vBBCt8Rvlq0fSJHECESumyq-MZKEkZbB3QzwQpv_D8_PnPwnMdanwJgPAp4jJZG5fFDDcI4sNbX2WL74tGgB_iBeoa2ELnpWOkhySXMNeekLV34hzyMMfiAFc0lGEAh16QfeMU2YioKFpuWvTm67p_jyx5OXuVfQmwtMAnVDJH-izB6EvtUtp_zXtYOfhf0dBJNXs_cX3nxoHLo7gw6YN2vyO8-PuGVf2yvTGcTT7gY4AUHPTU933k9-SnFvWMxnkgszE-X17k4e_63jvzxBxqYBBCYE7TdCXe2ZG4YCZENtp0GVucHXnuBCd4bfMR41_YNGN4UyfX4UcL1",
+          "summary": []
+        }
+      ],
+      "provider_specific_fields": {
+        "phase": "commentary",
+        "openai_responses_replay": {
+          "version": 1,
+          "items": [
+            {
+              "type": "reasoning",
+              "index": 0
+            },
+            {
+              "type": "message",
+              "parts": [
+                281
+              ],
+              "phase": "commentary"
+            },
+            {
+              "type": "function_call",
+              "index": 0
+            }
+          ],
+          "checksum": "139d297254a9b09cd6048af612483974856fc540490fa88c1e3fafcc3f0bceab"
+        }
+      },
+      "extra": {
+        "actions": [
+          {
+            "command": "cat > /work/analysis.md <<'EOF'\n# Semantic differences and public-interface test plan\n\nThe supplied patches show different workflows, not just different request syntax.\nAll tests will instantiate TikTok and call the public `streams()` method. Only\nexternal HTTP traffic will be replaced, using requests-mock. No private methods,\nprivate state, or project implementation replacements are needed.\n\n## Live extraction and dispatch: `_get_streams`, `_get_streams_live`\n\nPatch 1 obtains `data.user.roomId` from the room API, then uses the legacy\nlive-detail and webcast-room-info endpoints. Patch 2 dispatches a live URL to\n`_get_streams_live`, obtains `data.liveRoom` from the room API, and extracts streams\nthere without the legacy requests. It also uses the channel as author, streamId\nas ID, and special origin weighting. Patch 1 retains the legacy metadata and\nweighting behavior. The test focuses on the different source of stream URLs:\na room API response can contain both user.roomId and liveRoom stream data, while\nthe legacy endpoints provide a different stream URL. This is accepted input for\neach workflow and reveals which source the public stream result uses.\n\n## API response handling: `_query_api`\n\nThis helper exists only in Patch 2 and is reached through public live extraction.\nIt validates statusCode == 0, or handles a message as an API failure. Patch 1\nignores statusCode and message if data.user.roomId is valid. A response containing\nan error status/message together with a room ID, with working legacy endpoints,\ntherefore produces no streams in Patch 2 but live streams in Patch 1. This tests\nAPI failure handling separately from successful live stream extraction.\n\n## Video extraction and dispatch: `_get_streams_video`, `_get_streams`\n\nPatch 2 recognizes /@channel/video/numeric-id URLs separately and reads the\n__UNIVERSAL_DATA_FOR_REHYDRATION__ HTML script, returning a video download stream.\nPatch 1's broader channel matcher accepts the same URL but runs live extraction.\nProvide both a valid video page and valid live endpoint responses. The resulting\npublic streams then distinguish video extraction from live extraction without\nrelying on an absent mock, a missing private method, or a matcher implementation\ninspection.\n\nEach helper added only by Patch 2 is covered indirectly through streams(). Tests\nwill first be run to observe outputs, then assertions will use observed values.\nEOF\ncat > /work/test_diff.py <<'PY'\nimport json\n\nimport requests_mock\n\nfrom streamlink import Streamlink\nfrom streamlink.plugins.tiktok import TikTok\n\n\nCHANNEL_URL = \"https://www.tiktok.com/@sample\"\nROOM_API = \"https://www.tiktok.com/api-live/user/room\"\nLEGACY_URL = \"https://media.example/legacy.flv\"\nLIVE_URL = \"https://media.example/current.flv\"\nVIDEO_URL = \"https://media.example/video.mp4\"\n\n\ndef stream_data(url):\n    return json.dumps({\"data\": {\"source\": {\"main\": {\n        \"flv\": url,\n        \"sdk_params\": json.dumps({\"vbitrate\": 1000000}),\n    }}}})\n\n\ndef register_legacy(http):\n    http.get(\"https://www.tiktok.com/api/live/detail/\", json={\n        \"status_code\": 0,\n        \"LiveRoomInfo\": {\"status\": 2, \"title\": \"Legacy live\", \"ownerInfo\": {\"nickname\": \"Sample\"}},\n    })\n    http.get(\"https://webcast.tiktok.com/webcast/room/info/\", json={\n        \"data\": {\"stream_url\": {\"live_core_sdk_data\": {\n            \"pull_data\": {\"stream_data\": stream_data(LEGACY_URL)},\n        }}},\n    })\n\n\ndef register_room(http, response):\n    # The two patches differ in their trailing slash and query parameters.\n    http.get(ROOM_API, json=response)\n    http.get(ROOM_API + \"/\", json=response)\n    register_legacy(http)\n\n\ndef test_get_streams_live_uses_room_stream_data():\n    \"\"\"Live extraction uses room-API stream data rather than legacy webcast data.\"\"\"\n    with requests_mock.Mocker() as http:\n        register_room(http, {\n            \"statusCode\": 0,\n            \"data\": {\n                \"user\": {\"roomId\": \"123\"},\n                \"liveRoom\": {\n                    \"status\": 2, \"streamId\": \"456\", \"title\": \"Current live\",\n                    \"streamData\": {\"pull_data\": {\"stream_data\": stream_data(LIVE_URL)}},\n                },\n            },\n        })\n        streams = TikTok(Streamlink(), CHANNEL_URL + \"/live\").streams()\n        print(\"LIVE_RESULT\", {name: stream.url for name, stream in streams.items()})\n\n\ndef test_query_api_error_message_stops_live_extraction():\n    \"\"\"An API error message stops extraction even when a room ID is present.\"\"\"\n    with requests_mock.Mocker() as http:\n        register_room(http, {\n            \"statusCode\": 1234,\n            \"message\": \"Room unavailable\",\n            \"data\": {\"user\": {\"roomId\": \"123\"}},\n        })\n        streams = TikTok(Streamlink(), CHANNEL_URL + \"/live\").streams()\n        print(\"ERROR_RESULT\", {name: stream.url for name, stream in streams.items()})\n\n\ndef test_get_streams_video_dispatches_to_video_page():\n    \"\"\"A video URL yields the embedded download rather than the channel's live stream.\"\"\"\n    page = {\"__DEFAULT_SCOPE__\": {\"webapp.video-detail\": {\n        \"statusCode\": 0,\n        \"itemInfo\": {\"itemStruct\": {\n            \"author\": {\"uniqueId\": \"sample\"},\n            \"video\": {\"downloadAddr\": VIDEO_URL},\n        }},\n    }}}\n    url = CHANNEL_URL + \"/video/987654321\"\n    with requests_mock.Mocker() as http:\n        register_room(http, {\"data\": {\"user\": {\"roomId\": \"123\"}}})\n        http.get(url, text=(\n            '<html><head><script type=\"application/json\" '\n            'id=\"__UNIVERSAL_DATA_FOR_REHYDRATION__\">'\n            + json.dumps(page) + '</script></head></html>'\n        ))\n        streams = TikTok(Streamlink(), url).streams()\n        print(\"VIDEO_RESULT\", {name: stream.url for name, stream in streams.items()})\nPY\ndifftest /work/test_diff.py",
+            "tool_call_id": "call_ursDfKQTSaW6A03Jxo1q5gC3"
+          }
+        ],
+        "response": {
+          "id": "resp_011021c7df5e51cc006b301b1e1ba087d18d93e7d9883533d5",
+          "created": 1798314782,
+          "model": "gpt-6.1-sol",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "index": 0,
+              "message": {
+                "content": "Patch 1 keeps the legacy live-detail workflow. Patch 2 instead reads live metadata directly from the room API, handles API error messages, and adds video-page extraction. I\u2019ll supply responses for both workflows so failures reflect these differences rather than missing HTTP mocks.",
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"command\":\"cat > /work/analysis.md <<'EOF'\\n# Semantic differences and public-interface test plan\\n\\nThe supplied patches show different workflows, not just different request syntax.\\nAll tests will instantiate TikTok and call the public `streams()` method. Only\\nexternal HTTP traffic will be replaced, using requests-mock. No private methods,\\nprivate state, or project implementation replacements are needed.\\n\\n## Live extraction and dispatch: `_get_streams`, `_get_streams_live`\\n\\nPatch 1 obtains `data.user.roomId` from the room API, then uses the legacy\\nlive-detail and webcast-room-info endpoints. Patch 2 dispatches a live URL to\\n`_get_streams_live`, obtains `data.liveRoom` from the room API, and extracts streams\\nthere without the legacy requests. It also uses the channel as author, streamId\\nas ID, and special origin weighting. Patch 1 retains the legacy metadata and\\nweighting behavior. The test focuses on the different source of stream URLs:\\na room API response can contain both user.roomId and liveRoom stream data, while\\nthe legacy endpoints provide a different stream URL. This is accepted input for\\neach workflow and reveals which source the public stream result uses.\\n\\n## API response handling: `_query_api`\\n\\nThis helper exists only in Patch 2 and is reached through public live extraction.\\nIt validates statusCode == 0, or handles a message as an API failure. Patch 1\\nignores statusCode and message if data.user.roomId is valid. A response containing\\nan error status/message together with a room ID, with working legacy endpoints,\\ntherefore produces no streams in Patch 2 but live streams in Patch 1. This tests\\nAPI failure handling separately from successful live stream extraction.\\n\\n## Video extraction and dispatch: `_get_streams_video`, `_get_streams`\\n\\nPatch 2 recognizes /@channel/video/numeric-id URLs separately and reads the\\n__UNIVERSAL_DATA_FOR_REHYDRATION__ HTML script, returning a video download stream.\\nPatch 1's broader channel matcher accepts the same URL but runs live extraction.\\nProvide both a valid video page and valid live endpoint responses. The resulting\\npublic streams then distinguish video extraction from live extraction without\\nrelying on an absent mock, a missing private method, or a matcher implementation\\ninspection.\\n\\nEach helper added only by Patch 2 is covered indirectly through streams(). Tests\\nwill first be run to observe outputs, then assertions will use observed values.\\nEOF\\ncat > /work/test_diff.py <<'PY'\\nimport json\\n\\nimport requests_mock\\n\\nfrom streamlink import Streamlink\\nfrom streamlink.plugins.tiktok import TikTok\\n\\n\\nCHANNEL_URL = \\\"https://www.tiktok.com/@sample\\\"\\nROOM_API = \\\"https://www.tiktok.com/api-live/user/room\\\"\\nLEGACY_URL = \\\"https://media.example/legacy.flv\\\"\\nLIVE_URL = \\\"https://media.example/current.flv\\\"\\nVIDEO_URL = \\\"https://media.example/video.mp4\\\"\\n\\n\\ndef stream_data(url):\\n    return json.dumps({\\\"data\\\": {\\\"source\\\": {\\\"main\\\": {\\n        \\\"flv\\\": url,\\n        \\\"sdk_params\\\": json.dumps({\\\"vbitrate\\\": 1000000}),\\n    }}}})\\n\\n\\ndef register_legacy(http):\\n    http.get(\\\"https://www.tiktok.com/api/live/detail/\\\", json={\\n        \\\"status_code\\\": 0,\\n        \\\"LiveRoomInfo\\\": {\\\"status\\\": 2, \\\"title\\\": \\\"Legacy live\\\", \\\"ownerInfo\\\": {\\\"nickname\\\": \\\"Sample\\\"}},\\n    })\\n    http.get(\\\"https://webcast.tiktok.com/webcast/room/info/\\\", json={\\n        \\\"data\\\": {\\\"stream_url\\\": {\\\"live_core_sdk_data\\\": {\\n            \\\"pull_data\\\": {\\\"stream_data\\\": stream_data(LEGACY_URL)},\\n        }}},\\n    })\\n\\n\\ndef register_room(http, response):\\n    # The two patches differ in their trailing slash and query parameters.\\n    http.get(ROOM_API, json=response)\\n    http.get(ROOM_API + \\\"/\\\", json=response)\\n    register_legacy(http)\\n\\n\\ndef test_get_streams_live_uses_room_stream_data():\\n    \\\"\\\"\\\"Live extraction uses room-API stream data rather than legacy webcast data.\\\"\\\"\\\"\\n    with requests_mock.Mocker() as http:\\n        register_room(http, {\\n            \\\"statusCode\\\": 0,\\n            \\\"data\\\": {\\n                \\\"user\\\": {\\\"roomId\\\": \\\"123\\\"},\\n                \\\"liveRoom\\\": {\\n                    \\\"status\\\": 2, \\\"streamId\\\": \\\"456\\\", \\\"title\\\": \\\"Current live\\\",\\n                    \\\"streamData\\\": {\\\"pull_data\\\": {\\\"stream_data\\\": stream_data(LIVE_URL)}},\\n                },\\n            },\\n        })\\n        streams = TikTok(Streamlink(), CHANNEL_URL + \\\"/live\\\").streams()\\n        print(\\\"LIVE_RESULT\\\", {name: stream.url for name, stream in streams.items()})\\n\\n\\ndef test_query_api_error_message_stops_live_extraction():\\n    \\\"\\\"\\\"An API error message stops extraction even when a room ID is present.\\\"\\\"\\\"\\n    with requests_mock.Mocker() as http:\\n        register_room(http, {\\n            \\\"statusCode\\\": 1234,\\n            \\\"message\\\": \\\"Room unavailable\\\",\\n            \\\"data\\\": {\\\"user\\\": {\\\"roomId\\\": \\\"123\\\"}},\\n        })\\n        streams = TikTok(Streamlink(), CHANNEL_URL + \\\"/live\\\").streams()\\n        print(\\\"ERROR_RESULT\\\", {name: stream.url for name, stream in streams.items()})\\n\\n\\ndef test_get_streams_video_dispatches_to_video_page():\\n    \\\"\\\"\\\"A video URL yields the embedded download rather than the channel's live stream.\\\"\\\"\\\"\\n    page = {\\\"__DEFAULT_SCOPE__\\\": {\\\"webapp.video-detail\\\": {\\n        \\\"statusCode\\\": 0,\\n        \\\"itemInfo\\\": {\\\"itemStruct\\\": {\\n            \\\"author\\\": {\\\"uniqueId\\\": \\\"sample\\\"},\\n            \\\"video\\\": {\\\"downloadAddr\\\": VIDEO_URL},\\n        }},\\n    }}}\\n    url = CHANNEL_URL + \\\"/video/987654321\\\"\\n    with requests_mock.Mocker() as http:\\n        register_room(http, {\\\"data\\\": {\\\"user\\\": {\\\"roomId\\\": \\\"123\\\"}}})\\n        http.get(url, text=(\\n            '<html><head><script type=\\\"application/json\\\" '\\n            'id=\\\"__UNIVERSAL_DATA_FOR_REHYDRATION__\\\">'\\n            + json.dumps(page) + '</script></head></html>'\\n        ))\\n        streams = TikTok(Streamlink(), url).streams()\\n        print(\\\"VIDEO_RESULT\\\", {name: stream.url for name, stream in streams.items()})\\nPY\\ndifftest /work/test_diff.py\"}",
+                      "name": "bash"
+                    },
+                    "id": "call_ursDfKQTSaW6A03Jxo1q5gC3",
+                    "type": "function"
+                  }
+                ],
+                "function_call": null,
+                "reasoning_items": [
+                  {
+                    "type": "reasoning",
+                    "id": "rs_011021c7df5e51cc006b301b1ee95c87d1a452654cf57695d8",
+                    "encrypted_content": "gAAAAABrMBs6PXRQ8fj6slpEpWkCsrK1LEYMxGTV3kYtYHbkKNoO00mBtRkKOLs382uZijl_tCpiozzxz_gWqUVq9_7SDZbGdXUq9YRwYHg8BqBdDzgFiwHFeRID9a-PCkapvS-7ngxLWc8gX8iJb3U9GpGwHcgKCEmih73K7U9OLYuK12eT6pqzvIU6IF0TDNXQbdnaH1K4Mq-1ACo3D3t0rifs5gf1jS4ZAoqF2TPgLFN_pG4qmE9k63tkwY2xKVm9PYaGr1DkivFo17Wk-TW4CvgUhx4F8S-6J_hp5QU-m0b0eM1xqmHKkjWSdcK4QgkSpoa8uwWBa8smWYO-sVTV8fC9usAqr7yK8WmhpOfnWMOQsPSf4ktIVIJSrpCcEj1AIebFuWujFW6H9wItoAMDkQpWxecFVjX4NMe5RBQU0mI3y6DfrwD9iVdi7qUDetRoBQVDrQ5GUwS1iBMKqTaZRvNBxdC-HFpdbtinEM_Ow2_sHikzXTgzSDzPYoMOg3sqUOqHGCBmPFVSMiFZOP8Rb82uivxyqUOOUGpMOYqv4c6qJxFDxJxsFWBgaONz1w6rKHitLDchoQuGcsJ1l4ACPR3FDWiGinp7Vcxlm_jm5tPBv93Cbhm_vIZdTEyKOZTwzR_gZIFpuxHGXdqn3IpaGVWYG3piiGV1UeSWKk9pTvyw7aHH8tXyTj7gme0YokJHl20zBk8CG5FH8fyXk3uq2u907IN_8g-EkZo7FIELWYtBDPxqiBUFdhLSq-HLBjDGWp838MoA9WkQzckAPgn4PuLIgvS5T_ENPl6OmS4-VejNuSAu5bNY8LTqSvb2deVY7Ef7yP3vi731DVFC4SFuCbTY6BCPeHHGWMBJMgR0XrSougVqfqHj8Z_vMZLuU_aXFd5xIna0YX4_2GG6_qYC7-5qGJPo-ZtNpk_97SlPKHwegMz1ZFUmIfm2qQQypKsnrKt69QwUwlsobuc233q4WF8b2lK8y86TIsJanWjV7m1Rlx0E8yALYGELzU6LB4RUtfoAXHeyX2KUv2DQop6q3Pnx-_cEQiURDOgFyCxlBl2qPj6ZbBGVFD3TOwHu1MqWLUxbRw1zmDfObeoZA3Dm176Er_cMxLN9WhAbw9DQtXlONItwXo0tDW1ypNxT6d0xD7tovmBGSXtb4b01SZD8LOi3fOsehe1xnQlRjWOGfCgwy1YhvFUClukJNjMUnQm5A1ogUfyOoggiYqYPyvucUV0ChCD9y9FUANR3pIVCcgCc6YWrGp-AnK0YJ5XWBPwEcXk1fGftT1VhkAEtCK_k2ZmfKoQ4c7ROrlK57aY---2I3wVvGQ18t_NAnigWIPKgy_AeKISMJscjG2bWPD9GPPmWlbIDKRDz-8kMqC0qRmLpwfqEwIMuRk0sXsxU3oldtPYi_NF7KgCpTT4kOjFaCDRi_ub-mCltTzEyJ5umXrnaZQBP1UxwhjGwhGuNajOCW5CZ1_Sr-NsPih-Vg6QMN-msgH8LHIOfqpCvQAGfk9O85Pio0Sblmn3TMJiieMjd4g8oDfQpKjTH_Ngj6dE87MH_v59MSD91xnYP-2n9CRp4DqlvD8-7FoZe4RvgPvcVRt50i0DCeXVOLXPFtXibYQl__I_gtKcVUodjpyoIrci3gh98c0kUoVfhup8hD42Ua-Kbc0PB31Vl0BidgDBVQukZcDW6I6zZNi6577TwU6PHW7L59VSzreC3TbE9Y3orSA5226tnLwrZYUPv_f0Bv7CzE9TRTMXIaQh9XGR404420rnBI90daACYrXbRAeIQzShwrtQCYqzyIHzPGuAk8GWiBCgpnA3Nj4LtzwT6EnbKT2yD27T5QL_B-O4NfKhrQ2OvPrkLglSzPh-7frQzP9cvMKJ8JehOnIBt37P0fW3gZzB3_ua4_LspztbVqWEySdbk_OKjAqLcqCz7Neiky1rPtUdBwH__4PTSvt1vhFeGu0N-kMsoQX3r6OmDMv6QPZgwmG9z08f6qVPBnZUXhEh1qnA50gTZVWUn-HbYtLkUOhP4BVMI8CknqYHbHw4QYHqiNGLfBC9cL6Em0BOiV34OGsTR6YUSMr_nzB1WzSR9vlg8RvVM_RdU1MBB1KqesisdIRCRU67te0VEsz3w6iPSHVqRcM3Gg3PT8Qjz-IbZ6By8095pER343yJ8WLyIyXqHzayXOoawC08S1hMLro74iBNvSgwHTbotIfxeCdOCGjHBgPa8VpEH35uA5X2OM6ulIMAY0WoKucVtS1qMyss1KaHUxcAiyUgyV3eZ8LgIgaLWatSp78AopYrDBfz_K2Xm1CW3vSdFqzIr3t-OPZ3lWkj2H27_RFB3gwdnHku09iD6r8aBeDmA7tS7eiijlx-yH89rIGOb9w0ruC9Au0376obeEPcN9oCQ4G9vtc5LsVQLBGo1POp3lKDrVyIW3ExYuUtb4k1RL0qLs2wAyVCwr9CUM9WmWjKwgXmsMIW0LBr9feNskcE0xSCj7Ycq0TofQODRYi4IpcrYGXK3U51PSp9LwJ2fF3cOi-neOsUfL9imY9H967yqbE4C7ClWoxfl9RCFp8gq12BsAsnWjRZq4vL-PkmOQoRw6DBN7m-zvud5QT2m_rknpy6lea6jviwJzgEX3xeTQVpzPWXx35fQBWLL9SQ1bVG-jAMjDdmwed7U0AcsrQRpBBRPVPe_nlElmGvmUz9W7Q5jGNRgIaNQwu2ocdlcWW43yMGHnFmQBmCzk4fldfUoHiGtFdI-88XSMAtWJxJ5-45bb7uvd9oaIEaO-mGAR-a26qGAEVKqHz-yPDDAUsC5Bkx9Zxut7PJdfKasd-EPg8oUJLewZorK4VBUhDvlBtUQF0LoRsicy3E21xyJkyq5rpaJwenJtDqAMvDOTeINbQVn1hsjp1v6Rx1DqkPmiF9luloQHT30A_EiHP_NEslYM0TNISrXADROjCqy99QEDUmkOL4adtc-ByBRktcaYmSNufcn5-FfIWCc2tN3HmoQFAUh_j2lUkZ7pNkR8OxaUuPPs7vxCz9X2qKZaIH1SMWe1YJymWkh5fIor7vRms2mcrGZ0NsrPBYGI7db-8hwiQE7TqUllYSANHnXe5tErui6NVXb3p31Jd7zbomokTqS_hE58o8UeKESL-c9qJVIo9eNe-0-2dHPSE7ZRwrup-xuiYxaa7n1hmHFcbZwWkgE8J7-3FqtF-M7s50JXvXi3zKDuY2kn5s20yEzrTOw4rul5nlDIJnu5Qs92qSUK4JOnGCmTUU977mhF0JskOGN3FK7QokKKH9kPQdWGWKowxf4S6YFBH-wAcO5FWmVfupPpaY_KAEL0cmR031ZDnAVQso8HG8zyVWHeHgdw7mPPTWhMzFSZ978FMt2v3DNI9L99s8Wd3-F6nhK2L6I8tKfd--pZAZOqr5B6YmMIqZUUS6mChT2aVGsVajXceOl0PwSZs2cfy1s2laewDFyeLb6J5sKQ34wBV3Y63c-93hccYGEl3DJw3i4VnS0ANXfXRfd0aaO3dqvwyGgHxbWNITNCCwJRpuc3t1Qv20-GNuLI08suSXZneHOED-Q7uLegwiT7Tb6urY7ruLy3jdfpCyErA2yxSpLYThRLWZ_4gMPCMaRNZ1_8m2kszhswUOLP98etHQE93mOn_rVgZX514V8zbmSkxjELEt5PNwuSNsHF11mU3t4pZuiW3TYXuzn7z7GgI87HMeM-bjoxcRlKs5ZfLDb6QT7PewoAvdIpcJKxfWUxxLIAHemNefnea_cWpsdz0wUoFfjbBTVONk6o-_CPlvcpxPCed_yzh2giPxQ2EU8X7XfQ8wcmKgYba5cKmMbwRVO6nKgWjYl_bTlw1lwa4MmFtRpy-GSombJs4rrjWRlq4z41q3sWMhs4_hIXf0brw1lR4OqQk5i3SWOsSF4IVCDb-3mT1YWRr4uFmG0JDPmL3Ht6CvNEIdWU_XZm-PRwGDen05QjoSn5usL3DrAigi1DiYCnB5ArGx8apLKpMi8Kqa1bDLlfXzaGNPEbY_po2MiNi6aFwmeqVxk1i-tprvtz60qTBbaca3Dedf8LP5XiPAJeVsnltBz7OSMr8O1N9SNYOtvWqbFkHq28OnQO6Df92iEPwxdtXvZdjV7M0nqHe9Jh3O4hyT5yMWPp8rg_Mg2FsX6iJhnWMv1pOJZjyFZ64_uGucvrzoOnh8pzgaRXCldV1dEwlBTtHrk043FLgDDuQbD-U4ZI9WKB3aUGvFMFRi4DiJqOxYXSvv30fpbw9olBdaQOAleGjyI2el1i5vHmj1OgdhlsyDAKxvcelV4_0AjPwvEGVNJKRq2Mf9jrCL6BaSVSahslMwjkxTtiJUoUPHxo2dPdpa8n22iKQwCU6DT7w1kvxs3u4v9Fdt9Qr7GIBhU-8HNNALnuAllOdph-nG9w3TpMpsQsVSHB_NZFol_YJsLWPmQCxqtQItuPy03yzkfQo2ETZ_jt9U0ijgdmpklwFUIe_o4F_Uv-gB9aU_xz5J6fUBmVad7g4f7y0qjhc_QwhtMPPklftKaaAUMfuiu9hgUG2beNi9PDZpHiWc0rGcLZv8-7U4yWyeSmpP3csmsV7ESWPjgQxHjJREvhqoxg0LRuRb9ehCyXpJCSfCMhNVKlU2hQx8UDIGT_GUGIhmMao5SAx6eeYTBS8XDtfcNZ0weQ7PgZsMaLuacPJPoHEe0KScNUONG_P2H4uNJixEpNOjDAVMIyScOzLw0hu4FbvkrZy0AMQSZoLc5D4dyiFefkIBC95GR_Z9xS67Sta9-FW8dWyasolrjUuye4q44sjFWYuQDpoVPiIOXazcJavWoomVv4UVGYeATRBNm_12Rjcd48pHIRk1_Qve8wml3At2QgEt7wqZdISCqlvxwp6-Dw88rfn4qrdjj-oZxhSRzwgZ02cYY9qjgCUz6DMpqxKjCRGcd-eY5DibOlEiSI3Yx0w6JUFV7h3k1om1ApQ_3MfpHWkA6OFzYWDAPjFZMPdixrZWW0WgePXwTXBlaMoQSmAOjrjxGYi-FqGGjj0oW9O2CegnmaXC96mlEWCBWRDlB1rEP7wlTW7PVM9c8zoIX8P0DAh3TNfm47Nn9OPr4gsc1UXuWXkiO3JLZOOXXIj2FxiBdPNXrq_hgAz6xE9sOOkKSCZ-Cemx2O5fJVm5XsAuJy0cLh4ACqXLo9eDlz1Aip8YJJGCFXXy0pwRgTdU2-y_7sP-n7DSfh9zNBpHasbVCQrwEw6J10d_98097A5zN5wOkW0knLYbtJqDmn5ncXGBVMRQV70BFX3r0SZD4yJJVJP1y_5SxndZgsYkmoiPqsZkWJ3SMrwdalAHK_3Q8MSneKISFna-Ts0-1FLpb27tI_L5ulSQIDcvcX0hoGrmzEOQVvmXJ5k4OAT3ofIXh243K6Nt0EfR3zlYhkb9jDNDnnbjt7qa3uqjaa94bZ82bRMWbD3RUrAOZcBOYxYZSv4d6mX-Ejy_pQTWJ3_8GDC8kmJVjs2X14hvOnteKfvKJ6XD8MVbm7D73zsHGbTNdp1Kcx_MnTOm7q0YuvEJ_Qo-zcl4t4FvW8F5d23UfHB86UzgCbcqE1ShVvOOcy97hYLSu5ORAZl13tDBjCzFIvoJ-WtsIJliZ0J-zUO8jrnqMmfYkm_S0vROiTsmw5A55oZXTU_PFxl8LQab5mrS-nNeePdBZMZe-uPsARkS83LWUXE9K-MyYcfcDWVgs0Hg8T6V6KRBpv_k1z2QrxY3VbMlLgPchxUUaLAEMEmSaLdsfFtYaTGLrnp-hfjcq7285EjpZvpg2JE-6YUsCluSE7qVfKyexRod_3vBBCt8Rvlq0fSJHECESumyq-MZKEkZbB3QzwQpv_D8_PnPwnMdanwJgPAp4jJZG5fFDDcI4sNbX2WL74tGgB_iBeoa2ELnpWOkhySXMNeekLV34hzyMMfiAFc0lGEAh16QfeMU2YioKFpuWvTm67p_jyx5OXuVfQmwtMAnVDJH-izB6EvtUtp_zXtYOfhf0dBJNXs_cX3nxoHLo7gw6YN2vyO8-PuGVf2yvTGcTT7gY4AUHPTU933k9-SnFvWMxnkgszE-X17k4e_63jvzxBxqYBBCYE7TdCXe2ZG4YCZENtp0GVucHXnuBCd4bfMR41_YNGN4UyfX4UcL1",
+                    "summary": []
+                  }
+                ],
+                "provider_specific_fields": {
+                  "phase": "commentary",
+                  "openai_responses_replay": {
+                    "version": 1,
+                    "items": [
+                      {
+                        "type": "reasoning",
+                        "index": 0
+                      },
+                      {
+                        "type": "message",
+                        "parts": [
+                          281
+                        ],
+                        "phase": "commentary"
+                      },
+                      {
+                        "type": "function_call",
+                        "index": 0
+                      }
+                    ],
+                    "checksum": "139d297254a9b09cd6048af612483974856fc540490fa88c1e3fafcc3f0bceab"
+                  }
+                }
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 1833,
+            "prompt_tokens": 4557,
+            "total_tokens": 6390,
+            "completion_tokens_details": {
+              "audio_tokens": null,
+              "reasoning_tokens": 249,
+              "text_tokens": null,
+              "image_tokens": null
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": null,
+              "cache_write_tokens": 585,
+              "cached_tokens": 3969,
+              "image_tokens": null,
+              "text_tokens": null,
+              "video_tokens": null,
+              "initial_prompt_tokens": null,
+              "cache_creation_tokens": 585,
+              "cache_creation_token_details": {
+                "ephemeral_5m_input_tokens": null,
+                "ephemeral_30m_input_tokens": 585,
+                "ephemeral_1h_input_tokens": null,
+                "ephemeral_12h_input_tokens": 0
+              }
+            }
+          },
+          "billing": {
+            "payer": "developer"
+          },
+          "frequency_penalty": 0.0,
+          "input_transformations": [],
+          "presence_penalty": 0.0,
+          "service_tier": "default"
+        },
+        "cost": 0.0201954,
+        "timestamp": 1798314810.9411783
+      }
+    },
+    {
+      "content": "<returncode>0</returncode>\n<output>\ndifftest: /work/test_diff.py ran as tests/plugins/test_difftest.py under base, Patch 1, Patch 2\n\ntest                                                base      Patch 1   Patch 2 \ntest_get_streams_live_uses_room_stream_data         error     passed    passed  \ntest_get_streams_video_dispatches_to_video_page     error     passed    passed  \ntest_query_api_error_message_stops_live_extraction  error     passed    passed  \n\n0 of 3 tests have a different outcome under Patch 1 and Patch 2.\n\nTests that did not pass:\n  test_get_streams_live_uses_room_stream_data under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_get_streams_video_dispatches_to_video_page under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_query_api_error_message_stops_live_extraction under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n</output>",
+      "extra": {
+        "raw_output": "difftest: /work/test_diff.py ran as tests/plugins/test_difftest.py under base, Patch 1, Patch 2\n\ntest                                                base      Patch 1   Patch 2 \ntest_get_streams_live_uses_room_stream_data         error     passed    passed  \ntest_get_streams_video_dispatches_to_video_page     error     passed    passed  \ntest_query_api_error_message_stops_live_extraction  error     passed    passed  \n\n0 of 3 tests have a different outcome under Patch 1 and Patch 2.\n\nTests that did not pass:\n  test_get_streams_live_uses_room_stream_data under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_get_streams_video_dispatches_to_video_page under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_query_api_error_message_stops_live_extraction under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n",
+        "returncode": 0,
+        "timestamp": 1798314816.135083,
+        "exception_info": ""
+      },
+      "tool_call_id": "call_ursDfKQTSaW6A03Jxo1q5gC3",
+      "role": "tool"
+    },
+    {
+      "content": "Both patches completed the mocked scenarios, but `difftest` hides captured output for passing tests. I\u2019ll temporarily expose that output to confirm the returned values before adding assertions.",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "index": 0,
+          "function": {
+            "arguments": "{\"command\":\"difftest --help\"}",
+            "name": "bash"
+          },
+          "id": "call_DRvlxGzktQYWFplKv64XDh5J",
+          "type": "function"
+        }
+      ],
+      "function_call": null,
+      "reasoning_items": [
+        {
+          "type": "reasoning",
+          "id": "rs_011021c7df5e51cc006b301b412edc87d19d700cedb35b48cf",
+          "encrypted_content": "gAAAAABrMBtDsTmCaWzMCHyu2SumB4ZfmQOMuDQ5gnO_VRgR301mMYswIJLnrgeqrQ673D7KBUW3WZG7pplFTuShyDJGzufnx94cjpvj6M0xfgjUoK2S5O6uGL5qAoMWebNaw4SC9xmUP3nJAL6IQvDVDYffUEmlqsk5beJmFMnCiBsoaLvY9Kz3se_s0xGQ9eSjBx4wBYnIoqIos7_KNuZ3PIeN4dGfTL8P4vHQy5g_H0fZO1CRicPcdcwJbJ4mt0aaYjXkx4yoljZnfhclLqVrKY_0f_8TUuGUmT9c2Gt0JB02-AY7vIfHN8Z3IYH0Qfo6_x4IW7kpUVdXDTOrwjyYdXvAFc0NdtPQ_oW8oxKxNTSOdkojrJVUohbRKSdw7y4sqCObWdRQHnIHr54xtv9BiYydZJgn4Yve3j8WVn5eUOE8qzwOCJOShugFpnydIe55MLW41IG5jY-g9xYuxrmC_t-pPedYofKk0xmFzsrUAJ3rpqSxprVC81SPQCbI9JrZ5WHOxdgxWDXr0NQlN7B2T5o-iuzqSGzz4LL5ZeFyj0ifmFGnEG0OcUKrioWWWNDNpZCb0LrE-QjIvZirt1uEL6UGecWf90wZS3gSWDceh-z7dzGE-_QFcBrtxkBXJzCnly2AqcDIexcRcfAxu_zBWT754HZJyN5UG4S_ghQ1qVrqQcNzG6F_JmE0gsxtYo0baYea04n1bezn_tfyatJjWzS0UrWY_fcnAptV_lj3i1tlBHi7Vbq4TkhgHMpTgsMNWJtcBJOL5X2qStYn45aOxfWig3aRvmE4XPL3UCwr_UEhNNvdVa_f2jJjWPDWzUIrlR44chvI-OpmM_8NYDacoe5ZDBCsuJM28j3dAhSFphCua4TLa82TvNHpiYGShNxGRxHtxGB4pHYrzdrW0P9zydNtUndKu-U-jMwxctLCOisU8AJyYMBtT37bY_pusk_cvPymZ07iFjmajw3cDGWwrdkKuU498KUCzHS6ObDqy91kzENDPs5OPxGUro6g3Js5ZypAdBgBVVqTSkAoXXyFFt7Vz860sZPeBVbtL39_iEsekVMt-KfzYtez_-mZp9u1Qm8vXedlIuDrumqOEvUOImxfAclc8jnqsfi2h-iywE3mLmp4RwAuG78tNd0RZZsVKcfCrN_QRlFIk9fAWg3lx4Qlhg4KnvnRUvwfo9GZrgWdKEQwfhASuvNl9mc073crHskcul1WWgxuf4cHUv6b7xst7gSDwfoIJk2sIaFo2Mn9u-a4QURoj9AeSA76Ife4zDZ5ht6AZ_qj3Q5ylQrfRgXr-Zp-DJ6V8Jc2gD0RVlhpd_HRfLCfdVWcmdL3_67BYo9Wg6X0rnzz4oEvF6ZtfIId0HPEaSxHheMrQHWdvkNu2TsnFNpqt-EVCe87oB9sXSfo8NZsVNk8lDDvZt90xt1QCAtaVCXYvKuUAx1mxNw47ujInl64KYq9ccLnY24TBogJfy7qdqsp8yJxswf_hBXWrHrQUxAUQ9kI9tp98874tGSuvh5Peo5M4zxSzbbEXcxfueRxuzhxe9D31lNZPrEuPI3o9sdpgT9ipXCUokaiWURwXExc4WUBWZuNt-09Y8JsrmujmW2oIjLoQelCOMmQQ3Pt0CqBk96dPwni2f4HTuGrlhnPWpUvCs0N2d-kTw0SMIP0A06bH74A50YlAB2V2zDL7ceSeYlwRpww-QwMECuUT2yA05YtDT6RWmKK9r8d0ye4MboD4DC3dvVDpRsXGencbzT-f_HYN8IwQPGkfO494qxXtjLGNQrbN6rf8awIVrxXK7uRcWw3FOXnK__OwGsnDuy0JmiGDI2KP22m46sxqSpRpfhZGEdzGGj-SmDNZznzzdYTq27z2drKTJCki3CFsKxbxD58p4UCVGKWn7W9DRSwtDwrhJAKFfogG7ZUD0bwET1xeXeEU_U1WYCmpGYfHcuy1i3x_DsYtqd1prLyOAXv-GpL-uIvbj96YiYZbZG_WDhPM2di68pfZGTT6xLYxszs0ILfVEE6Ml3346MSbNIdLrHBi01GShESNEXK2XBSEEodCooKQON5K-OEWlDcWFvnfYpZg5V2HYn7PLPP-PSapl8M2GwzBivX9yS47uVZiKNNV-CqWAb8VTIWz5T-t6oJpSgzUJ2d8yRqoRBSXCfsOM0-zSpixRXPhjQ-afima--LDAc2sy3gcbjJcro3d19wOsZgZovs0voRvaz84Sahfoert3TesIsc-xecX-4CutnPUs1PPnrG-F0NahkpaQmakepkt64mNUQE_-Q3iJPgqVa3rIrCdde0Z-AUpfNhBrIETA730tNyoFR7dzvsemvFSsMCTuxhKE21FwwIGmgvitmXz3emHvvoW0hyBlMvQt56pcKXvWPVJgHSHLkFH0IQ5wKSLcJqAK9bbDpZcsxhNAOaE_Ao0bd4OCud-95Qt-hdiXgaY2RrEdq4hVtl1xiFfx_8U4Rk0-VVTue3J8A2VLpzbvke92LOWRZWdV4O1CQ1YVqWeZmxIikzCwXdqpYxqqbGG1jky-BRR6uJ04mgaK6O6jWRhrzNonKJTPcZWcCPl8K9nyrjZrc5FnhDD-sldbiAtyEgqJX7x_f8cqeox7wYYySp-JfR4LPwdYiIQQPmGUPROi3vnGaXt2mXSj-p1KjoQuVpVy_Bvy0w71RZT-kwMTvme4w237HNXnnfYDVUzAOrBJiJHi2Cs2KOUiX9WuHqX_Ej-ocUQBTheo7vcbQyh1ezr78JOVXqvezheG_3WIGFlyUJ54z15LXdX1hT2yW2VB-4saSzcBhoBx5JHov9DEBVG5NAf8r6w2xY6XEiJOpl7OzzwkW21xY8sJqF5fbz9lKc_dFjPWzOph3u3pfDtd9xV4xXYm7AtSozHRivnR0E7GunTrb0r8kPIrfqTehbx1uNdAU30dHkaTa1oUX383KCBc2t10kSFysq_f6Q2Dhpj_zeQbFJokB513Eo1Cu8-3KYzMmXWQhShZ-nDoC9JTjJ29k6hu-NwSzsypoC-uFx44yklt9HcjfpUWu8RWqflkz6kclO20-aP3EkOM4yO5rJqnZs3LyPO6nHknwem_ZIyvnv5D9JZXWO_SbTJgoeEwyb25YiJXak7gmaqDjLO7dsdtv5Ibf0SyyESGsJgA6GHIJBU6gVeARs9IZ6OgVCYRJ8jJyjEFc5svvA93bGvv1LfrWHeWqUjzjKrkIh3sI_cYfiC4j8le5qA_gL0VGRPluAHK9K1VW2fmxPOxViK7EfIYUthc3oV19-50yjfQTv8PeJNcpBz0KQFMeiSvxhnAxMsD5xLj7vrjUDbD3vB0f3heE-fd26lQ071bOsNo1u0POKyYEBrhx4vA==",
+          "summary": []
+        }
+      ],
+      "provider_specific_fields": {
+        "phase": "commentary",
+        "openai_responses_replay": {
+          "version": 1,
+          "items": [
+            {
+              "type": "reasoning",
+              "index": 0
+            },
+            {
+              "type": "message",
+              "parts": [
+                193
+              ],
+              "phase": "commentary"
+            },
+            {
+              "type": "function_call",
+              "index": 0
+            }
+          ],
+          "checksum": "ef78677056854de8013b183e4f530e8eac35854d878ef83baa7f31ef96de1cc1"
+        }
+      },
+      "extra": {
+        "actions": [
+          {
+            "command": "difftest --help",
+            "tool_call_id": "call_DRvlxGzktQYWFplKv64XDh5J"
+          }
+        ],
+        "response": {
+          "id": "resp_011021c7df5e51cc006b301b40551487d1a9b9d698ed49baaa",
+          "created": 1798314816,
+          "model": "gpt-6.1-sol",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "index": 0,
+              "message": {
+                "content": "Both patches completed the mocked scenarios, but `difftest` hides captured output for passing tests. I\u2019ll temporarily expose that output to confirm the returned values before adding assertions.",
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"command\":\"difftest --help\"}",
+                      "name": "bash"
+                    },
+                    "id": "call_DRvlxGzktQYWFplKv64XDh5J",
+                    "type": "function"
+                  }
+                ],
+                "function_call": null,
+                "reasoning_items": [
+                  {
+                    "type": "reasoning",
+                    "id": "rs_011021c7df5e51cc006b301b412edc87d19d700cedb35b48cf",
+                    "encrypted_content": "gAAAAABrMBtDsTmCaWzMCHyu2SumB4ZfmQOMuDQ5gnO_VRgR301mMYswIJLnrgeqrQ673D7KBUW3WZG7pplFTuShyDJGzufnx94cjpvj6M0xfgjUoK2S5O6uGL5qAoMWebNaw4SC9xmUP3nJAL6IQvDVDYffUEmlqsk5beJmFMnCiBsoaLvY9Kz3se_s0xGQ9eSjBx4wBYnIoqIos7_KNuZ3PIeN4dGfTL8P4vHQy5g_H0fZO1CRicPcdcwJbJ4mt0aaYjXkx4yoljZnfhclLqVrKY_0f_8TUuGUmT9c2Gt0JB02-AY7vIfHN8Z3IYH0Qfo6_x4IW7kpUVdXDTOrwjyYdXvAFc0NdtPQ_oW8oxKxNTSOdkojrJVUohbRKSdw7y4sqCObWdRQHnIHr54xtv9BiYydZJgn4Yve3j8WVn5eUOE8qzwOCJOShugFpnydIe55MLW41IG5jY-g9xYuxrmC_t-pPedYofKk0xmFzsrUAJ3rpqSxprVC81SPQCbI9JrZ5WHOxdgxWDXr0NQlN7B2T5o-iuzqSGzz4LL5ZeFyj0ifmFGnEG0OcUKrioWWWNDNpZCb0LrE-QjIvZirt1uEL6UGecWf90wZS3gSWDceh-z7dzGE-_QFcBrtxkBXJzCnly2AqcDIexcRcfAxu_zBWT754HZJyN5UG4S_ghQ1qVrqQcNzG6F_JmE0gsxtYo0baYea04n1bezn_tfyatJjWzS0UrWY_fcnAptV_lj3i1tlBHi7Vbq4TkhgHMpTgsMNWJtcBJOL5X2qStYn45aOxfWig3aRvmE4XPL3UCwr_UEhNNvdVa_f2jJjWPDWzUIrlR44chvI-OpmM_8NYDacoe5ZDBCsuJM28j3dAhSFphCua4TLa82TvNHpiYGShNxGRxHtxGB4pHYrzdrW0P9zydNtUndKu-U-jMwxctLCOisU8AJyYMBtT37bY_pusk_cvPymZ07iFjmajw3cDGWwrdkKuU498KUCzHS6ObDqy91kzENDPs5OPxGUro6g3Js5ZypAdBgBVVqTSkAoXXyFFt7Vz860sZPeBVbtL39_iEsekVMt-KfzYtez_-mZp9u1Qm8vXedlIuDrumqOEvUOImxfAclc8jnqsfi2h-iywE3mLmp4RwAuG78tNd0RZZsVKcfCrN_QRlFIk9fAWg3lx4Qlhg4KnvnRUvwfo9GZrgWdKEQwfhASuvNl9mc073crHskcul1WWgxuf4cHUv6b7xst7gSDwfoIJk2sIaFo2Mn9u-a4QURoj9AeSA76Ife4zDZ5ht6AZ_qj3Q5ylQrfRgXr-Zp-DJ6V8Jc2gD0RVlhpd_HRfLCfdVWcmdL3_67BYo9Wg6X0rnzz4oEvF6ZtfIId0HPEaSxHheMrQHWdvkNu2TsnFNpqt-EVCe87oB9sXSfo8NZsVNk8lDDvZt90xt1QCAtaVCXYvKuUAx1mxNw47ujInl64KYq9ccLnY24TBogJfy7qdqsp8yJxswf_hBXWrHrQUxAUQ9kI9tp98874tGSuvh5Peo5M4zxSzbbEXcxfueRxuzhxe9D31lNZPrEuPI3o9sdpgT9ipXCUokaiWURwXExc4WUBWZuNt-09Y8JsrmujmW2oIjLoQelCOMmQQ3Pt0CqBk96dPwni2f4HTuGrlhnPWpUvCs0N2d-kTw0SMIP0A06bH74A50YlAB2V2zDL7ceSeYlwRpww-QwMECuUT2yA05YtDT6RWmKK9r8d0ye4MboD4DC3dvVDpRsXGencbzT-f_HYN8IwQPGkfO494qxXtjLGNQrbN6rf8awIVrxXK7uRcWw3FOXnK__OwGsnDuy0JmiGDI2KP22m46sxqSpRpfhZGEdzGGj-SmDNZznzzdYTq27z2drKTJCki3CFsKxbxD58p4UCVGKWn7W9DRSwtDwrhJAKFfogG7ZUD0bwET1xeXeEU_U1WYCmpGYfHcuy1i3x_DsYtqd1prLyOAXv-GpL-uIvbj96YiYZbZG_WDhPM2di68pfZGTT6xLYxszs0ILfVEE6Ml3346MSbNIdLrHBi01GShESNEXK2XBSEEodCooKQON5K-OEWlDcWFvnfYpZg5V2HYn7PLPP-PSapl8M2GwzBivX9yS47uVZiKNNV-CqWAb8VTIWz5T-t6oJpSgzUJ2d8yRqoRBSXCfsOM0-zSpixRXPhjQ-afima--LDAc2sy3gcbjJcro3d19wOsZgZovs0voRvaz84Sahfoert3TesIsc-xecX-4CutnPUs1PPnrG-F0NahkpaQmakepkt64mNUQE_-Q3iJPgqVa3rIrCdde0Z-AUpfNhBrIETA730tNyoFR7dzvsemvFSsMCTuxhKE21FwwIGmgvitmXz3emHvvoW0hyBlMvQt56pcKXvWPVJgHSHLkFH0IQ5wKSLcJqAK9bbDpZcsxhNAOaE_Ao0bd4OCud-95Qt-hdiXgaY2RrEdq4hVtl1xiFfx_8U4Rk0-VVTue3J8A2VLpzbvke92LOWRZWdV4O1CQ1YVqWeZmxIikzCwXdqpYxqqbGG1jky-BRR6uJ04mgaK6O6jWRhrzNonKJTPcZWcCPl8K9nyrjZrc5FnhDD-sldbiAtyEgqJX7x_f8cqeox7wYYySp-JfR4LPwdYiIQQPmGUPROi3vnGaXt2mXSj-p1KjoQuVpVy_Bvy0w71RZT-kwMTvme4w237HNXnnfYDVUzAOrBJiJHi2Cs2KOUiX9WuHqX_Ej-ocUQBTheo7vcbQyh1ezr78JOVXqvezheG_3WIGFlyUJ54z15LXdX1hT2yW2VB-4saSzcBhoBx5JHov9DEBVG5NAf8r6w2xY6XEiJOpl7OzzwkW21xY8sJqF5fbz9lKc_dFjPWzOph3u3pfDtd9xV4xXYm7AtSozHRivnR0E7GunTrb0r8kPIrfqTehbx1uNdAU30dHkaTa1oUX383KCBc2t10kSFysq_f6Q2Dhpj_zeQbFJokB513Eo1Cu8-3KYzMmXWQhShZ-nDoC9JTjJ29k6hu-NwSzsypoC-uFx44yklt9HcjfpUWu8RWqflkz6kclO20-aP3EkOM4yO5rJqnZs3LyPO6nHknwem_ZIyvnv5D9JZXWO_SbTJgoeEwyb25YiJXak7gmaqDjLO7dsdtv5Ibf0SyyESGsJgA6GHIJBU6gVeARs9IZ6OgVCYRJ8jJyjEFc5svvA93bGvv1LfrWHeWqUjzjKrkIh3sI_cYfiC4j8le5qA_gL0VGRPluAHK9K1VW2fmxPOxViK7EfIYUthc3oV19-50yjfQTv8PeJNcpBz0KQFMeiSvxhnAxMsD5xLj7vrjUDbD3vB0f3heE-fd26lQ071bOsNo1u0POKyYEBrhx4vA==",
+                    "summary": []
+                  }
+                ],
+                "provider_specific_fields": {
+                  "phase": "commentary",
+                  "openai_responses_replay": {
+                    "version": 1,
+                    "items": [
+                      {
+                        "type": "reasoning",
+                        "index": 0
+                      },
+                      {
+                        "type": "message",
+                        "parts": [
+                          193
+                        ],
+                        "phase": "commentary"
+                      },
+                      {
+                        "type": "function_call",
+                        "index": 0
+                      }
+                    ],
+                    "checksum": "ef78677056854de8013b183e4f530e8eac35854d878ef83baa7f31ef96de1cc1"
+                  }
+                }
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 86,
+            "prompt_tokens": 6682,
+            "total_tokens": 6768,
+            "completion_tokens_details": {
+              "audio_tokens": null,
+              "reasoning_tokens": 20,
+              "text_tokens": null,
+              "image_tokens": null
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": null,
+              "cache_write_tokens": 2125,
+              "cached_tokens": 4554,
+              "image_tokens": null,
+              "text_tokens": null,
+              "video_tokens": null,
+              "initial_prompt_tokens": null,
+              "cache_creation_tokens": 2125,
+              "cache_creation_token_details": {
+                "ephemeral_5m_input_tokens": null,
+                "ephemeral_30m_input_tokens": 2125,
+                "ephemeral_1h_input_tokens": null,
+                "ephemeral_12h_input_tokens": 0
+              }
+            }
+          },
+          "billing": {
+            "payer": "developer"
+          },
+          "frequency_penalty": 0.0,
+          "input_transformations": [],
+          "presence_penalty": 0.0,
+          "service_tier": "default"
+        },
+        "cost": 0.0066339,
+        "timestamp": 1798314819.0774796
+      }
+    },
+    {
+      "content": "<returncode>1</returncode>\n<output>\ndifftest: --help not found\n</output>",
+      "extra": {
+        "raw_output": "difftest: --help not found\n",
+        "returncode": 1,
+        "timestamp": 1798314819.2982223,
+        "exception_info": ""
+      },
+      "tool_call_id": "call_DRvlxGzktQYWFplKv64XDh5J",
+      "role": "tool"
+    },
+    {
+      "content": null,
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "index": 0,
+          "function": {
+            "arguments": "{\"command\":\"python - <<'PY'\\np='/work/test_diff.py'\\ns=open(p).read()\\nfor label in ('LIVE_RESULT','ERROR_RESULT','VIDEO_RESULT'):\\n    s=s.replace(f'print(\\\"{label}\\\", {{name: stream.url for name, stream in streams.items()}})', f'raise AssertionError((\\\"{label}\\\", {{name: stream.url for name, stream in streams.items()}}))')\\nopen(p,'w').write(s)\\nPY\\ndifftest /work/test_diff.py\"}",
+            "name": "bash"
+          },
+          "id": "call_NhfnC8tqaa1tLwtK1SbznqYO",
+          "type": "function"
+        }
+      ],
+      "function_call": null,
+      "reasoning_items": [
+        {
+          "type": "reasoning",
+          "id": "rs_011021c7df5e51cc006b301b44dd1c87d18b4c5222dba3f592",
+          "encrypted_content": "gAAAAABrMBtHfUpGGwqQAWrnq9Qyn0vV5TBRbuT9XoNsnsDyQR0DJOTZj13FVdwjpHXavkZPoLyQBZwvV2VUeK_oRRl2IKLwyXiF7G1AFXWJdACtQtAN0eLUuXf91CwOouwkADh85HiQ-E3CsQNTacypLS8o5uxOZcPy2rj873dSuaHzVNlWpd7fjE89qTm4acWgEgZ7movIRnSpuY5d9a79j0iqP6KFbRHk9eycbh38W_Y1m36qMIZLqh1F8z3anoL6dwFBT5WrrbaJQ9zJrRrj8qI_WdttEAKDiDvhiFO0f5VgRRhHI0YdN2hFSwK-aAuWTKk52suG1QKKZYYLmaxEywk643QL2CZJnNRMzpYCynkRUrc-OJDN7tD9A4y0zH2lXBanLDZVqypZSU9yj_bSGpv9GEEwt5vwZE3Znx3QML42xO8s2g9lCuaZ6pFrANx5xF9EuaFeLaVcWekTUl5Bky8I4y77ZQUydlHepese3DqT4oPAvK6i3CNybMTt_r7uVFK1fwN8hXRtQ-F2PiEkeUZMEaO1-eoKsE22NDvDwMOpA8Cz6t0j_y-0tZjWTRPom9WLjS8drNjaCLfHk6WKJdEgxFslepRziBFyQeUMoAt_9E8S7IcQdvYBax9c6jktFMer-pEs_81-JK7dnrLTCI1BBGRC6bIV93xSRjaoLvm6-CK-ipUGbOHISbcr7oc06JTUuPA9MQ37XB3Yo-w0w46vSOgVgA-jhRGcKTOSMOapxxWk0rZng1rEpZxHV_KStoozws9ggcaTIfIhs0HODUWFu04SZjXiXeBugMytApRSpMz2waoSkrR2HwnmRCWHhhi85xcBh-D6Fli7oEnEnJ7GvZRRYL6fZ_OT5ANSu5f5M_yxMqJmwFVWUdaoYhRAyj2GxwQ9A0NNuLzH0f70RNIZDqw7a0yGIRVqfYRERY3QdhF7p0xq-s7hNQKydqMnAp4stZS9zNYTbWioF_JcZXSAf0ACFDbG-AXc_46toEIlX_IOEiThBfBuBdnLFK-MULSC-dpiwPnzzzjIp74ofErNY1Go_-4V-3lCJ542i69eTWWsjM7u02tWdPHtzADHcS5QcqifKNv851eO1LwrINNCwBl-LOLXvp4NVF6BYD8cHuBzEEKazFLAMKxx1bMFs8f-H2z-2euUlLOys06hrHREozBmO0E4qum_p1V7aDxR_3Cv9Ko9OMcbeIKorenZJPuVT0nssnGLMcX5jJ-ob8fWNUe3-9UCodG0ilFUOA6UjuSJFVlnpU7HF15AnKs1T4wyKHRNU9h5bePrhvKhGNvFJ6V7EaXo7LO7Esn_dnTajykvxLbGIo3nEBCgiWITwbYt-L6_vjRyosxrGSQpsB8CUkmDdGC31usAzHwuBREi4ecIE9Ahvz3hmCsledsyrix_oD9Hwq74f_e8Nf3qnL5BIfpg3yKPsDxr3vgKi96DvmkK71OmPQVUKDwkfIrt0bCQ-V7CiCXD3A0L5q8RkBmmLH58m5FsIUjDoTJAUF1tOD0HuH2WDhgHQas1sO4-TCUeDdV6FWR9i4ppopDPRqzBdPqNXICckjlgX48408C2jpblAzIvEg40HKLPCj3alkkdEPyL6LTE89pDhis_j7baU-CrZOmPvAq6k5RYXC5Js5yuuEgdfK_8_RS80xLhrfGytoz-GBW24MaXIR_iYfWj6uPA1YPfDDJNqlatFhpuf0wuIwbpYcaT7AmKePCWHHPLqOA6TNNmNKDDRXm9O5yh1UDtu1WZJVKft435mICKFP-1151dc4jc6a-2aDsnUEnwdCK8zjjwbEsfJ-LCsLNZqvXhz4mj5phPPS03QxjX7DM8_eBlk9zM4TcBzi_cAg1xtlhL78LXIoA-77l5iYcRnzvNHf9DeofY9SyXHKW1q7f2e1Sxi6gTZnBikkEFcu70IfZyIcQnMxSs00uZ6Napjz0c6M9MZH_W-ZtciY6n0Ee85BXKVbnbBGf9uhSMes1EtSdB3kBSW1iG5tYe4vBe7DvlY3I3E2EOqmr1N64ga-7bNSngwxexhysaoDQoDxM4SkxQUWzKxIX9wGDTbtMp8UYYlhdMP6znu7VWdwRfmVO23uiHiIo3KtaPqsBG3jG_cE_soSgm8f2aj1ST23qpsMSHDDq9DcVaOunwqBsLAsG-Z8fd3uT1S-GJlpDCNhewj_dtZdqY9_03gKzUm0Usg0noZgUFh8AehHH3yN-iSUfg8NqrFyZ7Y9srY-LLbBZUCmizeckp6n9VqFhhxYQrm9kEbmnpUYV0cAjgMOaMg0jAPbwDMVY8kZeRMQ6ybSyG9OMIWwPweaWMyXQiMWwKtxTN3IrGnmEgCBQEfJjPEVuU8bwShYKP2yzpTetjUDLVjVMrXMyCY6fPISZCqPldutvuNttIhGxbw4yaOV_LWL21jINv6Bw2Pr4d8mCiKko6E94rgzie10eW0SlCRR9zRlsQAYJaQfYQRb7pr5Is4sfw2RLtjFIey-ys5bY-qQJhr9q8ggpaw-hUjfsDeeAH1pE37HR59OKUPFn0D0_fgqG9U1V-0ZdX3hJ-RCs7Ljj-eo2oPnYnsjZSI4Bwu2y-eJzRfl-TMqw2DWkG66UcBRbM8AmfH2dIsuawSEwbRpeubrOop4TIxcO91nE8PVGEgU4LLB-7y510W72oH_DKaUEeh68gBysstK2dFbmvqtcYeu3ZcBF2Vj7DoKIa-gC7y8OHdsC240Xg6Pog67jGs2J23AjGED-5wXOZyGdqr7YfJmc2vlYGSVdwpxoPoAlxcbxn3XAKgdiS8Ywa36Cysx5vULhmA2uMqOZi7YOLGjeIi8Gf2SgSSA8ktDZeVnMCrjKtd_KnUsd_wTDHv5OKde6J2NtFX6lfAKxj2XWueCP2yIHzNxlq2PMNcC43jHTQFlsjbDRwZpyOC4lLIZMYjrwPDLQmE2cGkpQcYkbjL51AsS895tnksMYGppfkos111MG1xOd1zZKSlWpyQPFXkC6KvT2LOoKsQSSPJPevVgB4VZHd-wJ469cNsZZNy9a5jey8ii4GQjWZNtBQApowH00_kBc_RbRueP9SlKJs4KZ4k4Ynrx9H9GGwn0qWEHLDzf4fKCckMPLtiSWx3z3HsQV-DQbBYoD16Oi7FJbxmgVnrVGAaGCRYgygaJiFLMOWRBIZtWIJkbQKm3s57rr74xjyY-CIZVfXSN9fR5kHM_HwWhQxaG15apyK2O128GwMzQGoBGz2n3fhnBmVeH_qVZ1ToSW7kOpJNpwtN19QkbudCHqBqFx5JmAEM-m0_eGCphw0ykOCn5aaAZV9y_Y9qGq0SydDQ02jNNqLjgoXS5KQP9TNMq9SKAP7SMDvNm9l6uNWO4EO3LkTxHUjlpkpEca1eywMJOX3PLCtmB9buFg4z9V0liXgm9mOIz58deL7A-LRu87G7XcJO7xxmWB2J1Z0MvL7QwgxhuW5J0XxvzfA04FictgrP00OOLTE_APLMml2H19hWZFgJ-cSANTew9WKy4K9dVJW12CFXL9JHjkpta7CLy7WgHfG5Yh44ImBkBK9T7z0Znm5h7rEvYjx5K0Zj4sYMNgRGdLVgIirqXit1c1PXI00ZSwcHGIQi2JPfqAf84ZIlyKpqO5sq0Z9Gcf84rUhxxTOUZJWqL_LCQhun6Ft8H_jrcG4_PPFcd1Tpf2YJ6fqIsBGa0Wuall-AU5ewzkemfdcc7RqvIWKOm5PSa3Ov0wFfSHYcbmIyzj17TLGDhMh3H7DESUn-CiCGHKI9u395yqdSRUG8de_5O3W77fbV-RjJOvDnGurkUBnMLbmkgitnB7Q5DlFEXZEnyqAL3VsjgyyDuiOJaUo1xLLV2uaZmzxVfWyMv_Cs_4PR4T0nD2kjfP5q534aYxPHsSQVHrzA6Z2xF_3EuDYWTr1mJVv3TVonlAlckqeOQItCXQCUFGWquv26tZQpvYtP36JVu71_4UKD8M2SUJcMNSXe-c-Sa337E5ysVokd8U6s2YIBAAg2uEfQpponDSQW-nLQUzHhvCIG0n1LoE5QJQyshw9",
+          "summary": []
+        }
+      ],
+      "provider_specific_fields": {
+        "openai_responses_replay": {
+          "version": 1,
+          "items": [
+            {
+              "type": "reasoning",
+              "index": 0
+            },
+            {
+              "type": "function_call",
+              "index": 0
+            }
+          ],
+          "checksum": "d9b2847007f1b64f784fda71e0ed84d4cd83355303f61327d7052eeb90c39a6a"
+        }
+      },
+      "extra": {
+        "actions": [
+          {
+            "command": "python - <<'PY'\np='/work/test_diff.py'\ns=open(p).read()\nfor label in ('LIVE_RESULT','ERROR_RESULT','VIDEO_RESULT'):\n    s=s.replace(f'print(\"{label}\", {{name: stream.url for name, stream in streams.items()}})', f'raise AssertionError((\"{label}\", {{name: stream.url for name, stream in streams.items()}}))')\nopen(p,'w').write(s)\nPY\ndifftest /work/test_diff.py",
+            "tool_call_id": "call_NhfnC8tqaa1tLwtK1SbznqYO"
+          }
+        ],
+        "response": {
+          "id": "resp_011021c7df5e51cc006b301b43697087d19bb1826318284009",
+          "created": 1798314819,
+          "model": "gpt-6.1-sol",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "index": 0,
+              "message": {
+                "content": null,
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"command\":\"python - <<'PY'\\np='/work/test_diff.py'\\ns=open(p).read()\\nfor label in ('LIVE_RESULT','ERROR_RESULT','VIDEO_RESULT'):\\n    s=s.replace(f'print(\\\"{label}\\\", {{name: stream.url for name, stream in streams.items()}})', f'raise AssertionError((\\\"{label}\\\", {{name: stream.url for name, stream in streams.items()}}))')\\nopen(p,'w').write(s)\\nPY\\ndifftest /work/test_diff.py\"}",
+                      "name": "bash"
+                    },
+                    "id": "call_NhfnC8tqaa1tLwtK1SbznqYO",
+                    "type": "function"
+                  }
+                ],
+                "function_call": null,
+                "reasoning_items": [
+                  {
+                    "type": "reasoning",
+                    "id": "rs_011021c7df5e51cc006b301b44dd1c87d18b4c5222dba3f592",
+                    "encrypted_content": "gAAAAABrMBtHfUpGGwqQAWrnq9Qyn0vV5TBRbuT9XoNsnsDyQR0DJOTZj13FVdwjpHXavkZPoLyQBZwvV2VUeK_oRRl2IKLwyXiF7G1AFXWJdACtQtAN0eLUuXf91CwOouwkADh85HiQ-E3CsQNTacypLS8o5uxOZcPy2rj873dSuaHzVNlWpd7fjE89qTm4acWgEgZ7movIRnSpuY5d9a79j0iqP6KFbRHk9eycbh38W_Y1m36qMIZLqh1F8z3anoL6dwFBT5WrrbaJQ9zJrRrj8qI_WdttEAKDiDvhiFO0f5VgRRhHI0YdN2hFSwK-aAuWTKk52suG1QKKZYYLmaxEywk643QL2CZJnNRMzpYCynkRUrc-OJDN7tD9A4y0zH2lXBanLDZVqypZSU9yj_bSGpv9GEEwt5vwZE3Znx3QML42xO8s2g9lCuaZ6pFrANx5xF9EuaFeLaVcWekTUl5Bky8I4y77ZQUydlHepese3DqT4oPAvK6i3CNybMTt_r7uVFK1fwN8hXRtQ-F2PiEkeUZMEaO1-eoKsE22NDvDwMOpA8Cz6t0j_y-0tZjWTRPom9WLjS8drNjaCLfHk6WKJdEgxFslepRziBFyQeUMoAt_9E8S7IcQdvYBax9c6jktFMer-pEs_81-JK7dnrLTCI1BBGRC6bIV93xSRjaoLvm6-CK-ipUGbOHISbcr7oc06JTUuPA9MQ37XB3Yo-w0w46vSOgVgA-jhRGcKTOSMOapxxWk0rZng1rEpZxHV_KStoozws9ggcaTIfIhs0HODUWFu04SZjXiXeBugMytApRSpMz2waoSkrR2HwnmRCWHhhi85xcBh-D6Fli7oEnEnJ7GvZRRYL6fZ_OT5ANSu5f5M_yxMqJmwFVWUdaoYhRAyj2GxwQ9A0NNuLzH0f70RNIZDqw7a0yGIRVqfYRERY3QdhF7p0xq-s7hNQKydqMnAp4stZS9zNYTbWioF_JcZXSAf0ACFDbG-AXc_46toEIlX_IOEiThBfBuBdnLFK-MULSC-dpiwPnzzzjIp74ofErNY1Go_-4V-3lCJ542i69eTWWsjM7u02tWdPHtzADHcS5QcqifKNv851eO1LwrINNCwBl-LOLXvp4NVF6BYD8cHuBzEEKazFLAMKxx1bMFs8f-H2z-2euUlLOys06hrHREozBmO0E4qum_p1V7aDxR_3Cv9Ko9OMcbeIKorenZJPuVT0nssnGLMcX5jJ-ob8fWNUe3-9UCodG0ilFUOA6UjuSJFVlnpU7HF15AnKs1T4wyKHRNU9h5bePrhvKhGNvFJ6V7EaXo7LO7Esn_dnTajykvxLbGIo3nEBCgiWITwbYt-L6_vjRyosxrGSQpsB8CUkmDdGC31usAzHwuBREi4ecIE9Ahvz3hmCsledsyrix_oD9Hwq74f_e8Nf3qnL5BIfpg3yKPsDxr3vgKi96DvmkK71OmPQVUKDwkfIrt0bCQ-V7CiCXD3A0L5q8RkBmmLH58m5FsIUjDoTJAUF1tOD0HuH2WDhgHQas1sO4-TCUeDdV6FWR9i4ppopDPRqzBdPqNXICckjlgX48408C2jpblAzIvEg40HKLPCj3alkkdEPyL6LTE89pDhis_j7baU-CrZOmPvAq6k5RYXC5Js5yuuEgdfK_8_RS80xLhrfGytoz-GBW24MaXIR_iYfWj6uPA1YPfDDJNqlatFhpuf0wuIwbpYcaT7AmKePCWHHPLqOA6TNNmNKDDRXm9O5yh1UDtu1WZJVKft435mICKFP-1151dc4jc6a-2aDsnUEnwdCK8zjjwbEsfJ-LCsLNZqvXhz4mj5phPPS03QxjX7DM8_eBlk9zM4TcBzi_cAg1xtlhL78LXIoA-77l5iYcRnzvNHf9DeofY9SyXHKW1q7f2e1Sxi6gTZnBikkEFcu70IfZyIcQnMxSs00uZ6Napjz0c6M9MZH_W-ZtciY6n0Ee85BXKVbnbBGf9uhSMes1EtSdB3kBSW1iG5tYe4vBe7DvlY3I3E2EOqmr1N64ga-7bNSngwxexhysaoDQoDxM4SkxQUWzKxIX9wGDTbtMp8UYYlhdMP6znu7VWdwRfmVO23uiHiIo3KtaPqsBG3jG_cE_soSgm8f2aj1ST23qpsMSHDDq9DcVaOunwqBsLAsG-Z8fd3uT1S-GJlpDCNhewj_dtZdqY9_03gKzUm0Usg0noZgUFh8AehHH3yN-iSUfg8NqrFyZ7Y9srY-LLbBZUCmizeckp6n9VqFhhxYQrm9kEbmnpUYV0cAjgMOaMg0jAPbwDMVY8kZeRMQ6ybSyG9OMIWwPweaWMyXQiMWwKtxTN3IrGnmEgCBQEfJjPEVuU8bwShYKP2yzpTetjUDLVjVMrXMyCY6fPISZCqPldutvuNttIhGxbw4yaOV_LWL21jINv6Bw2Pr4d8mCiKko6E94rgzie10eW0SlCRR9zRlsQAYJaQfYQRb7pr5Is4sfw2RLtjFIey-ys5bY-qQJhr9q8ggpaw-hUjfsDeeAH1pE37HR59OKUPFn0D0_fgqG9U1V-0ZdX3hJ-RCs7Ljj-eo2oPnYnsjZSI4Bwu2y-eJzRfl-TMqw2DWkG66UcBRbM8AmfH2dIsuawSEwbRpeubrOop4TIxcO91nE8PVGEgU4LLB-7y510W72oH_DKaUEeh68gBysstK2dFbmvqtcYeu3ZcBF2Vj7DoKIa-gC7y8OHdsC240Xg6Pog67jGs2J23AjGED-5wXOZyGdqr7YfJmc2vlYGSVdwpxoPoAlxcbxn3XAKgdiS8Ywa36Cysx5vULhmA2uMqOZi7YOLGjeIi8Gf2SgSSA8ktDZeVnMCrjKtd_KnUsd_wTDHv5OKde6J2NtFX6lfAKxj2XWueCP2yIHzNxlq2PMNcC43jHTQFlsjbDRwZpyOC4lLIZMYjrwPDLQmE2cGkpQcYkbjL51AsS895tnksMYGppfkos111MG1xOd1zZKSlWpyQPFXkC6KvT2LOoKsQSSPJPevVgB4VZHd-wJ469cNsZZNy9a5jey8ii4GQjWZNtBQApowH00_kBc_RbRueP9SlKJs4KZ4k4Ynrx9H9GGwn0qWEHLDzf4fKCckMPLtiSWx3z3HsQV-DQbBYoD16Oi7FJbxmgVnrVGAaGCRYgygaJiFLMOWRBIZtWIJkbQKm3s57rr74xjyY-CIZVfXSN9fR5kHM_HwWhQxaG15apyK2O128GwMzQGoBGz2n3fhnBmVeH_qVZ1ToSW7kOpJNpwtN19QkbudCHqBqFx5JmAEM-m0_eGCphw0ykOCn5aaAZV9y_Y9qGq0SydDQ02jNNqLjgoXS5KQP9TNMq9SKAP7SMDvNm9l6uNWO4EO3LkTxHUjlpkpEca1eywMJOX3PLCtmB9buFg4z9V0liXgm9mOIz58deL7A-LRu87G7XcJO7xxmWB2J1Z0MvL7QwgxhuW5J0XxvzfA04FictgrP00OOLTE_APLMml2H19hWZFgJ-cSANTew9WKy4K9dVJW12CFXL9JHjkpta7CLy7WgHfG5Yh44ImBkBK9T7z0Znm5h7rEvYjx5K0Zj4sYMNgRGdLVgIirqXit1c1PXI00ZSwcHGIQi2JPfqAf84ZIlyKpqO5sq0Z9Gcf84rUhxxTOUZJWqL_LCQhun6Ft8H_jrcG4_PPFcd1Tpf2YJ6fqIsBGa0Wuall-AU5ewzkemfdcc7RqvIWKOm5PSa3Ov0wFfSHYcbmIyzj17TLGDhMh3H7DESUn-CiCGHKI9u395yqdSRUG8de_5O3W77fbV-RjJOvDnGurkUBnMLbmkgitnB7Q5DlFEXZEnyqAL3VsjgyyDuiOJaUo1xLLV2uaZmzxVfWyMv_Cs_4PR4T0nD2kjfP5q534aYxPHsSQVHrzA6Z2xF_3EuDYWTr1mJVv3TVonlAlckqeOQItCXQCUFGWquv26tZQpvYtP36JVu71_4UKD8M2SUJcMNSXe-c-Sa337E5ysVokd8U6s2YIBAAg2uEfQpponDSQW-nLQUzHhvCIG0n1LoE5QJQyshw9",
+                    "summary": []
+                  }
+                ],
+                "provider_specific_fields": {
+                  "openai_responses_replay": {
+                    "version": 1,
+                    "items": [
+                      {
+                        "type": "reasoning",
+                        "index": 0
+                      },
+                      {
+                        "type": "function_call",
+                        "index": 0
+                      }
+                    ],
+                    "checksum": "d9b2847007f1b64f784fda71e0ed84d4cd83355303f61327d7052eeb90c39a6a"
+                  }
+                }
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 174,
+            "prompt_tokens": 6803,
+            "total_tokens": 6977,
+            "completion_tokens_details": {
+              "audio_tokens": null,
+              "reasoning_tokens": 45,
+              "text_tokens": null,
+              "image_tokens": null
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": null,
+              "cache_write_tokens": 121,
+              "cached_tokens": 6679,
+              "image_tokens": null,
+              "text_tokens": null,
+              "video_tokens": null,
+              "initial_prompt_tokens": null,
+              "cache_creation_tokens": 121,
+              "cache_creation_token_details": {
+                "ephemeral_5m_input_tokens": null,
+                "ephemeral_30m_input_tokens": 121,
+                "ephemeral_1h_input_tokens": null,
+                "ephemeral_12h_input_tokens": 0
+              }
+            }
+          },
+          "billing": {
+            "payer": "developer"
+          },
+          "frequency_penalty": 0.0,
+          "input_transformations": [],
+          "presence_penalty": 0.0,
+          "service_tier": "default"
+        },
+        "cost": 0.0027164000000000003,
+        "timestamp": 1798314823.7949271
+      }
+    },
+    {
+      "content": "<returncode>0</returncode>\n<output>\ndifftest: /work/test_diff.py ran as tests/plugins/test_difftest.py under base, Patch 1, Patch 2\n\ntest                                                base      Patch 1   Patch 2 \ntest_get_streams_live_uses_room_stream_data         error     failed    failed  \ntest_get_streams_video_dispatches_to_video_page     error     failed    failed  \ntest_query_api_error_message_stops_live_extraction  error     failed    failed  \n\n0 of 3 tests have a different outcome under Patch 1 and Patch 2.\n\nTests that did not pass:\n  test_get_streams_live_uses_room_stream_data under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_get_streams_live_uses_room_stream_data under Patch 1: AssertionError: ('LIVE_RESULT', {'source': 'https://media.example/legacy.flv', 'worst': 'https://media.example/legacy.flv', 'best': 'https://media.example/legacy.flv'})\n  test_get_streams_live_uses_room_stream_data under Patch 2: AssertionError: ('LIVE_RESULT', {'source': 'https://media.example/current.flv', 'worst': 'https://media.example/current.flv', 'best': 'https://media.example/current.flv'})\n  test_get_streams_video_dispatches_to_video_page under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_get_streams_video_dispatches_to_video_page under Patch 1: AssertionError: ('VIDEO_RESULT', {'source': 'https://media.example/legacy.flv', 'worst': 'https://media.example/legacy.flv', 'best': 'https://media.example/legacy.flv'})\n  test_get_streams_video_dispatches_to_video_page under Patch 2: AssertionError: ('VIDEO_RESULT', {'video': 'https://media.example/video.mp4', 'worst': 'https://media.example/video.mp4', 'best': 'https://media.example/video.mp4'})\n  test_query_api_error_message_stops_live_extraction under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_query_api_error_message_stops_live_extraction under Patch 1: AssertionError: ('ERROR_RESULT', {'source': 'https://media.example/legacy.flv', 'worst': 'https://media.example/legacy.flv', 'best': 'https://media.example/legacy.flv'})\n  test_query_api_error_message_stops_live_extraction under Patch 2: AssertionError: ('ERROR_RESULT', {})\n</output>",
+      "extra": {
+        "raw_output": "difftest: /work/test_diff.py ran as tests/plugins/test_difftest.py under base, Patch 1, Patch 2\n\ntest                                                base      Patch 1   Patch 2 \ntest_get_streams_live_uses_room_stream_data         error     failed    failed  \ntest_get_streams_video_dispatches_to_video_page     error     failed    failed  \ntest_query_api_error_message_stops_live_extraction  error     failed    failed  \n\n0 of 3 tests have a different outcome under Patch 1 and Patch 2.\n\nTests that did not pass:\n  test_get_streams_live_uses_room_stream_data under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_get_streams_live_uses_room_stream_data under Patch 1: AssertionError: ('LIVE_RESULT', {'source': 'https://media.example/legacy.flv', 'worst': 'https://media.example/legacy.flv', 'best': 'https://media.example/legacy.flv'})\n  test_get_streams_live_uses_room_stream_data under Patch 2: AssertionError: ('LIVE_RESULT', {'source': 'https://media.example/current.flv', 'worst': 'https://media.example/current.flv', 'best': 'https://media.example/current.flv'})\n  test_get_streams_video_dispatches_to_video_page under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_get_streams_video_dispatches_to_video_page under Patch 1: AssertionError: ('VIDEO_RESULT', {'source': 'https://media.example/legacy.flv', 'worst': 'https://media.example/legacy.flv', 'best': 'https://media.example/legacy.flv'})\n  test_get_streams_video_dispatches_to_video_page under Patch 2: AssertionError: ('VIDEO_RESULT', {'video': 'https://media.example/video.mp4', 'worst': 'https://media.example/video.mp4', 'best': 'https://media.example/video.mp4'})\n  test_query_api_error_message_stops_live_extraction under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_query_api_error_message_stops_live_extraction under Patch 1: AssertionError: ('ERROR_RESULT', {'source': 'https://media.example/legacy.flv', 'worst': 'https://media.example/legacy.flv', 'best': 'https://media.example/legacy.flv'})\n  test_query_api_error_message_stops_live_extraction under Patch 2: AssertionError: ('ERROR_RESULT', {})\n",
+        "returncode": 0,
+        "timestamp": 1798314829.8426564,
+        "exception_info": ""
+      },
+      "tool_call_id": "call_NhfnC8tqaa1tLwtK1SbznqYO",
+      "role": "tool"
+    },
+    {
+      "content": "The outputs confirm all three differences: Patch 1 returns the legacy live stream in every scenario; Patch 2 returns the room-API stream, no streams on the API error, and the video download stream. I\u2019ll now assert those observed values and write the coverage report.",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "index": 0,
+          "function": {
+            "arguments": "{\"command\":\"python - <<'PY'\\np='/work/test_diff.py'\\ns=open(p).read()\\ns=s.replace('raise AssertionError((\\\"LIVE_RESULT\\\", {name: stream.url for name, stream in streams.items()}))', 'assert streams[\\\"source\\\"].url == LIVE_URL')\\ns=s.replace('raise AssertionError((\\\"ERROR_RESULT\\\", {name: stream.url for name, stream in streams.items()}))', 'assert streams == {}')\\ns=s.replace('raise AssertionError((\\\"VIDEO_RESULT\\\", {name: stream.url for name, stream in streams.items()}))', 'assert streams[\\\"best\\\"].url == VIDEO_URL')\\nopen(p,'w').write(s)\\nPY\\ncat > /work/target_report.json <<'EOF'\\n{\\n  \\\"targets\\\": [\\n    {\\n      \\\"target\\\": \\\"src/streamlink/plugins/tiktok.py - TikTok::_get_streams\\\",\\n      \\\"tests\\\": [\\\"test_get_streams_live_uses_room_stream_data\\\", \\\"test_get_streams_video_dispatches_to_video_page\\\"],\\n      \\\"reason\\\": \\\"\\\"\\n    },\\n    {\\n      \\\"target\\\": \\\"src/streamlink/plugins/tiktok.py - TikTok::_query_api\\\",\\n      \\\"tests\\\": [\\\"test_query_api_error_message_stops_live_extraction\\\", \\\"test_get_streams_live_uses_room_stream_data\\\"],\\n      \\\"reason\\\": \\\"\\\"\\n    },\\n    {\\n      \\\"target\\\": \\\"src/streamlink/plugins/tiktok.py - TikTok::_get_streams_live\\\",\\n      \\\"tests\\\": [\\\"test_get_streams_live_uses_room_stream_data\\\", \\\"test_query_api_error_message_stops_live_extraction\\\"],\\n      \\\"reason\\\": \\\"\\\"\\n    },\\n    {\\n      \\\"target\\\": \\\"src/streamlink/plugins/tiktok.py - TikTok::_get_streams_video\\\",\\n      \\\"tests\\\": [\\\"test_get_streams_video_dispatches_to_video_page\\\"],\\n      \\\"reason\\\": \\\"\\\"\\n    }\\n  ]\\n}\\nEOF\\ncat >> /work/analysis.md <<'EOF'\\n\\n## Observed results\\n\\nDiagnostic difftest runs confirmed that Patch 1 returns source/best/worst streams\\npointing to https://media.example/legacy.flv in all three scenarios. Patch 2\\nreturns source/best/worst pointing to https://media.example/current.flv for the\\nsuccessful live response, an empty dictionary for the API error, and\\nvideo/best/worst pointing to https://media.example/video.mp4 for the video URL.\\nFinal assertions use only these observed public outputs. The unpatched baseline\\nrequests the old HTML live page, which is outside the two patched workflows.\\nEOF\\ndifftest /work/test_diff.py\"}",
+            "name": "bash"
+          },
+          "id": "call_djakRqU8UF6IiuLGePK7ZskQ",
+          "type": "function"
+        }
+      ],
+      "function_call": null,
+      "reasoning_items": [
+        {
+          "type": "reasoning",
+          "id": "rs_011021c7df5e51cc006b301b4f064c87d1aaeae4cd729118fa",
+          "encrypted_content": "gAAAAABrMBtbYszSg2hm8pdYEBsueS__BRJ2iLQEJlNHZXEK5QM55hy4YkNyISIHkYdhly_coGoXNF9IfHb94OjhX0WPX3RYFwlydLzp4rsS_JPTTnCUH09-0uAXKsssfdd1rEn_nH8kheuL33rLGkOluGKo1ZOZI9S58y_h_f9EtIkgTJygflMQslTf-H4OMEZhtTFp7thWr4MeTqhepQD5ORg6XX4Mjxqqp8AJYDyZdgEO8SoglGFgxtAyfjAmGx_MrDLkVgADBJoYx5_eE_hoTEUgQHxH3KEkyDi0j144GvI2otU9AgAPo97So55JAsfiFML2V4kCXpWQAfh_LHSfsVoN_JsLqLcvP_-_VakxlpnNkYbDYfzfzcgXvDeUAF4IhBUayNrJoo2-PWtYfberbPevNXrKSfPttrS_3--nCin20BdAMfUylwpPA29dQde7HMbF-FJ7GgORa7yNv3Ese7CWJkdcrqGcSwpp21eIGeCWnfrKf0ShzOEPR-_vFAw3M6VZIZIcUa8iBPTchEmw37uk34K0XAui-zKxmzG32xDAiGtzaZCyK863gxY19TYAk8Y2WB5-d_ch2mZgI-wTE4hsgfne1SuElxntOwS3m7ioC2hbtTKJ9PzDlgrHcaqySQufMAiB3-_5PMeY7IuVtjykfBI_brgm4IcV5DGyDH454wJ_Aej6SPXhH-oejLpVo-H9K_8JuWiwuBxzyTHUjVvn3M5m_UKLnqCBVVd4_YoiJNbxaH8RNlh6j8e0_rtQgA5NRyDkYuITDrcZs2H5j2f2tbQKr-iIgTzRBva6KqEr4-kOCD2nMF0jRXQBVjpTx3Rjn2aXBhkfrap6S8Dl_838ZrktXrz0_hoG9q4RluG39xO3D29E0gWcPv4PyMJel24O0v3YqCEx9ph7WeUDDnA4uUubEhi3WUDaiJNmhj3JlJLO0TyibtbASYAO1rquVr-VadGU8SB8ZQEqK8oJ3FKDw_9YWUJxfplWmeHJokZfyviERCbhSc5z5aODjqKxRSwkhLlMhUUwvmIRbp06UF3-1IpN-3qnbuMFPftBcI6VeSvuPentMVyCC374M4RIKGImie6PxhLdwyPd2Ua6nygy189TiZ62DAiokSxeCo2iUPU9LjFcbyV9ypDGVvETyvmFpWyIOJR3usgFu9HBmTHS09r7Mzec-rfvSbJ2dOv17oRYI1QlB9gtPBcBj8eOBisZJ_xM_Im2s3DXd0zxNZTU4-c5UlRdyRaEazbRybi8G0WDo_kZCabXQdgvXnca2Hwjefx5piwUeUDObGd5toDFvLgCFLavWDpbA5kSjS9ymxLpf6a3Q-hfFdOH0YAgOTqwq-5nxWDoVhe5UZuhetyG0jYkbqfX7KZXuDt4ds7usxBAH7BFFsJsEifS0wqZfpsbdcPj5AZpxGFgA5JLfcLpE9MydPaAJmrjBw_3Oj9MIcQ3fK3MMDLF8osuVvC7sVnjfZPvKW0ErYe8DEoAWkL-vQH_G_Q0_hFWUMPS9n2Vw3W-mk7S_MZ34pA2qgS61vIvk8FmJEvLWQuu4YUvWcwwvnxj18eGaxYTr6ok54UJ1tjvMRe-RfdRoxMyrPNnstZnW6VaVyFPLJJ4m3wH-ZYfs5sOWAtRX7dbtVjcdxlRsOh4EodLHRtigNilfrs-1nbYEAqTYDEdnf73WlO_x_-nqOScJ3yb11-DDmZdhgmB-A7BNkQQMiZGj-iDY5dTsV2JyB2dJIlGA-BjUr2mwyGQu0u66Ir0e3_SkDMmTP89z6RkdwoKFxdhe2f-E0KQCbx-jTN7vDkZJxRY-461doYxpcEWq6U3VG2pvTCXl2OGhvNhagSlD7RUNohOb1hZ-IF9jztVYp6bWi3IHH0T5-LfZNBUGPuPGWbsnA0-I62DD35xpG2TAnWejqnc5tOgdWU8yswltTldDoVCIXAtUTpWbgdPf7D70gOMXsgTgkrqLF2QHDozSUOdRPs144RqGVDU0KD2e36m0l3L94rTwI3tPkTFlchZE1Ut95K8-xRwelqqu7H18yUl9CmVnbSxewm67kdg3zbbnCsfih9Ymdkz-hobGr4bVzPmgQqejhSkeyyjLsTKCVc0WtjyhsLsjt8DrbAqab0cK02q4abiy1TamhN1EqDv4VNPPAUuxNbnsWCesvpZSCxSFLaxs6kgNUOpGoBlIQoBHZXmcBZbJZuqMPdVtLxy7Kg7Cq2JlBDalzFgzkU9bpVFJzpm3bX4qW1v5OvbmwAPoITCEkm8XqT5LTYb_Ixv2xgs4GmGfGqP1wEC99vz27dBw6IfkS7cG-FHgbfrb5nfsgoJS35Gx6FffeU2F4B3cHO_ket1SgkBditdbjDhtJ54etLJC4pXDiv9n4H6_XIfKwF0lKx2F2t7pMmQNp6U6hL68DRFINurv0xAAtGjweyFbXz75FWHZkJlBNnVg8zmlnuJ3rRiHjh8hEGalGoz32tN1ElHdK9YnW0QwiLrhzcyrqRSEXPg4ikWrRPaycakQZjCXkB5EmE0Msl8qX_yuCZxdxDjGGtGHIo2uTaLjtqOfAKKZe9cqSp5dZ4s76QpNDl-RYSXVG-Ize0A_OxavYUK6Ub-YLjtKGzDav-EFEfL75scTcYi4RzgVCYYP7J9SYnRDuqYW7I5NYPXve2A08BG1QhOMnXVDXGeFFUpPXuId8q2sFI2SCzLasJWNtgEF4x5fNNJ1QEbvq6aqaTods7TI9SJCW0ZiUH4A6U4KF7iuFqGLw3QEGiWqb1X8j_m2dROLvPoVo4_NdXaMz3IICbRdP8gmEhg4TRLS-zfmCKZb7m7GgrxJb44yIPmEKQy61lM7gfgDLGwwwRXcQDdHhJT4k8nAS08oe6c4X-btshiShXOJZuBkIvDi9aUIHOV3kqxNo1xyfDmrgifdbFQi0gLMTLBt1PG59_VY_FLFxv_jsheLjFSA4w6AgszpOA_Ak8r0yRYSQLpEhZtiEk0uoX2TsL36KKT_UUhJrUnh-Xi2t4ehU2DX41KuGBXnOaZAqjydyOUtCmlbA9QoLb3YAvR_fMMkwkUZmN9QfaqVQx01jQS4Yv0N_-70lGMwytQaiKLePgNt9HZzsb8KuL2_7AIWC7jKgdV88Jwka5LHrjuVuUq15BE0aCGOtoTGz3jz6DOzwWTVQwFOluek_yRpAlwWO13-eE_aBnSOR7jdR3wxAQ3GQwqnAcz1sws52Z3hhqf85NaSBk2pfkUfujtvJo5PetECsQJv-hk4GvFAPdGoBI3LCNfORmD0B3wrLPAsT_8hpHoowOpf8milHe3veHpYmZwj_6fIuVFeFNXLkfp1I-cGbTxA3TrU6XFi1apDdo_A3P4cMC_wXGGDCqOinYVrysC-pY9m0iQt-RW9AVu5kTjYXz2WeOhpfpsm4OJmV_uk41QdmhZoY5wkNvjTRTmQY5AHeZ8K9StMA_2xROy8wbge-94FZv3LfPMHuy2zfsSw6ydbdDfH_-I3RI1JNUF1WJrCjBuWwmQtwraCl_6vvV_PTcubEaP18PpKNI6BMKvhRzR0AkA17I8T1z5REUoYbHE2ijgH9ewCcvdpCnN-GAtqWYN9_azGp_6t0qiLNTPd6ee0h1mFS26LJtwCORbVpvGXbdUhHzElAwZttI_RxTgq2-lX9BBktNnJL-lV6h7CItHmIjFR0VSFltDWKRd63v4H24hr-Iw142AGNmEp-PKdLMYFKhrY58IRB_HSeSaM7RgmUWBWdLWs4SCgf1wBEdR3BW_sLoN7rjjJhPolgd4pLExwFz6miikl06kWtlO7MgandYAYZf_BKVViqRdPu5XusHseQxv63Tgm5SdEr_Mr-oCAeP6SqvGuvrNWbtc4MKR79BovxYE0nlDqjeEq3K-FBpExZ1AljFYGezug1BP6VGcD_Y3QCJBY4C2ZGW99hkofkqEpfF6qQuravyIib6z1An08dXVZxyQkzyyc1BMBXfuLXMctKD1Ms4fg7Jv6YU7gAiaREsk5Mux-r6LZhrWNPas0Vw0vXmu8VybRBpO5WbJ-jpvS5nciREhvAtsL0Dpj34zWAC4o29efdEqR0h14d2Xhf1-vsvdBrzD3prqMmBGagsiu6y70VNCQKr_q6MTfr_gdVgoTQ0xfQgQEjYCS9BMBscb2cZ_BqVmpcRwrB7A1hIQev31xZeDFG7Wfux8VhXMOnb26SDGM4ZVdqYQvbbn_WEs5SsyrA3yav267PnhLckNzqOaGzCFfMXQuODyFZeOjaY9MhnD3oJiUST5PHW0N82fO1F61C_zJoH0JgflhGUdK19hBUV6s94HzbmNjx1yGLqTWp3bZI_TgkTWTd1rFyG_XXTisvLtAnzPC6IbN3ymvLluBC7h1BBUfFxpRi4h9WEYTXoK0Jm0t2_IKXZk3sKtw1B5wSFOnGlOoNprnkkK2Qi38oAGr47Doyui4CbZrifvc5DbBcwx4YUb-27D4euysacYSXgVolEju507LPyW4A-zJKc04XTgE76-aEqv27Cx-PNmwrgE027Ybf3SnAHYpU8Xj-1tUyBMbqqQ8eCmZD8CJrM7eHZeQ768X35uZ7dw8yYCAyni4ZC27jMT_T17ObiEuMQxsZxXbOJSaUWvxZVgkH1bAVY88-ffGAfVyycflPmEZp05yz_Pt3e077p40UF0bYSHY5WD_2B_Fbk6_GhG86j3nvqAuEGbnsCqFRDxbQROG3T8FvlNp0pavzSn6sBYTGUmtVuDhGm5X3ZXGB4FkEALYgWt4XlOG77WB0Ufk12xJnykiF87RZq1nY8I9m_MrjtqTJen-oHLuYik9LvgGKjTErAjJvdWImuzqS7LsHVdqykzX6TzO2sn8l7BidXWCQ2SD60_wRFkrM9mk5GUwInmrUoYNW9iXlXGZeKE2Tn-DD7O2zGI9c-PkWntuWNMDNVKQhhN_pnQ1D-0woN58kS-YDhwQ3Z1flXQheQAndT30lLBI7nnOeTjVTnRUh4=",
+          "summary": []
+        }
+      ],
+      "provider_specific_fields": {
+        "phase": "commentary",
+        "openai_responses_replay": {
+          "version": 1,
+          "items": [
+            {
+              "type": "reasoning",
+              "index": 0
+            },
+            {
+              "type": "message",
+              "parts": [
+                266
+              ],
+              "phase": "commentary"
+            },
+            {
+              "type": "function_call",
+              "index": 0
+            }
+          ],
+          "checksum": "847b2c2941e1960fdbc5d1b1b7ab10ec52f71990831c875b513738592f5abcf1"
+        }
+      },
+      "extra": {
+        "actions": [
+          {
+            "command": "python - <<'PY'\np='/work/test_diff.py'\ns=open(p).read()\ns=s.replace('raise AssertionError((\"LIVE_RESULT\", {name: stream.url for name, stream in streams.items()}))', 'assert streams[\"source\"].url == LIVE_URL')\ns=s.replace('raise AssertionError((\"ERROR_RESULT\", {name: stream.url for name, stream in streams.items()}))', 'assert streams == {}')\ns=s.replace('raise AssertionError((\"VIDEO_RESULT\", {name: stream.url for name, stream in streams.items()}))', 'assert streams[\"best\"].url == VIDEO_URL')\nopen(p,'w').write(s)\nPY\ncat > /work/target_report.json <<'EOF'\n{\n  \"targets\": [\n    {\n      \"target\": \"src/streamlink/plugins/tiktok.py - TikTok::_get_streams\",\n      \"tests\": [\"test_get_streams_live_uses_room_stream_data\", \"test_get_streams_video_dispatches_to_video_page\"],\n      \"reason\": \"\"\n    },\n    {\n      \"target\": \"src/streamlink/plugins/tiktok.py - TikTok::_query_api\",\n      \"tests\": [\"test_query_api_error_message_stops_live_extraction\", \"test_get_streams_live_uses_room_stream_data\"],\n      \"reason\": \"\"\n    },\n    {\n      \"target\": \"src/streamlink/plugins/tiktok.py - TikTok::_get_streams_live\",\n      \"tests\": [\"test_get_streams_live_uses_room_stream_data\", \"test_query_api_error_message_stops_live_extraction\"],\n      \"reason\": \"\"\n    },\n    {\n      \"target\": \"src/streamlink/plugins/tiktok.py - TikTok::_get_streams_video\",\n      \"tests\": [\"test_get_streams_video_dispatches_to_video_page\"],\n      \"reason\": \"\"\n    }\n  ]\n}\nEOF\ncat >> /work/analysis.md <<'EOF'\n\n## Observed results\n\nDiagnostic difftest runs confirmed that Patch 1 returns source/best/worst streams\npointing to https://media.example/legacy.flv in all three scenarios. Patch 2\nreturns source/best/worst pointing to https://media.example/current.flv for the\nsuccessful live response, an empty dictionary for the API error, and\nvideo/best/worst pointing to https://media.example/video.mp4 for the video URL.\nFinal assertions use only these observed public outputs. The unpatched baseline\nrequests the old HTML live page, which is outside the two patched workflows.\nEOF\ndifftest /work/test_diff.py",
+            "tool_call_id": "call_djakRqU8UF6IiuLGePK7ZskQ"
+          }
+        ],
+        "response": {
+          "id": "resp_011021c7df5e51cc006b301b4df2d087d18573e166825bc1a6",
+          "created": 1798314829,
+          "model": "gpt-6.1-sol",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "index": 0,
+              "message": {
+                "content": "The outputs confirm all three differences: Patch 1 returns the legacy live stream in every scenario; Patch 2 returns the room-API stream, no streams on the API error, and the video download stream. I\u2019ll now assert those observed values and write the coverage report.",
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"command\":\"python - <<'PY'\\np='/work/test_diff.py'\\ns=open(p).read()\\ns=s.replace('raise AssertionError((\\\"LIVE_RESULT\\\", {name: stream.url for name, stream in streams.items()}))', 'assert streams[\\\"source\\\"].url == LIVE_URL')\\ns=s.replace('raise AssertionError((\\\"ERROR_RESULT\\\", {name: stream.url for name, stream in streams.items()}))', 'assert streams == {}')\\ns=s.replace('raise AssertionError((\\\"VIDEO_RESULT\\\", {name: stream.url for name, stream in streams.items()}))', 'assert streams[\\\"best\\\"].url == VIDEO_URL')\\nopen(p,'w').write(s)\\nPY\\ncat > /work/target_report.json <<'EOF'\\n{\\n  \\\"targets\\\": [\\n    {\\n      \\\"target\\\": \\\"src/streamlink/plugins/tiktok.py - TikTok::_get_streams\\\",\\n      \\\"tests\\\": [\\\"test_get_streams_live_uses_room_stream_data\\\", \\\"test_get_streams_video_dispatches_to_video_page\\\"],\\n      \\\"reason\\\": \\\"\\\"\\n    },\\n    {\\n      \\\"target\\\": \\\"src/streamlink/plugins/tiktok.py - TikTok::_query_api\\\",\\n      \\\"tests\\\": [\\\"test_query_api_error_message_stops_live_extraction\\\", \\\"test_get_streams_live_uses_room_stream_data\\\"],\\n      \\\"reason\\\": \\\"\\\"\\n    },\\n    {\\n      \\\"target\\\": \\\"src/streamlink/plugins/tiktok.py - TikTok::_get_streams_live\\\",\\n      \\\"tests\\\": [\\\"test_get_streams_live_uses_room_stream_data\\\", \\\"test_query_api_error_message_stops_live_extraction\\\"],\\n      \\\"reason\\\": \\\"\\\"\\n    },\\n    {\\n      \\\"target\\\": \\\"src/streamlink/plugins/tiktok.py - TikTok::_get_streams_video\\\",\\n      \\\"tests\\\": [\\\"test_get_streams_video_dispatches_to_video_page\\\"],\\n      \\\"reason\\\": \\\"\\\"\\n    }\\n  ]\\n}\\nEOF\\ncat >> /work/analysis.md <<'EOF'\\n\\n## Observed results\\n\\nDiagnostic difftest runs confirmed that Patch 1 returns source/best/worst streams\\npointing to https://media.example/legacy.flv in all three scenarios. Patch 2\\nreturns source/best/worst pointing to https://media.example/current.flv for the\\nsuccessful live response, an empty dictionary for the API error, and\\nvideo/best/worst pointing to https://media.example/video.mp4 for the video URL.\\nFinal assertions use only these observed public outputs. The unpatched baseline\\nrequests the old HTML live page, which is outside the two patched workflows.\\nEOF\\ndifftest /work/test_diff.py\"}",
+                      "name": "bash"
+                    },
+                    "id": "call_djakRqU8UF6IiuLGePK7ZskQ",
+                    "type": "function"
+                  }
+                ],
+                "function_call": null,
+                "reasoning_items": [
+                  {
+                    "type": "reasoning",
+                    "id": "rs_011021c7df5e51cc006b301b4f064c87d1aaeae4cd729118fa",
+                    "encrypted_content": "gAAAAABrMBtbYszSg2hm8pdYEBsueS__BRJ2iLQEJlNHZXEK5QM55hy4YkNyISIHkYdhly_coGoXNF9IfHb94OjhX0WPX3RYFwlydLzp4rsS_JPTTnCUH09-0uAXKsssfdd1rEn_nH8kheuL33rLGkOluGKo1ZOZI9S58y_h_f9EtIkgTJygflMQslTf-H4OMEZhtTFp7thWr4MeTqhepQD5ORg6XX4Mjxqqp8AJYDyZdgEO8SoglGFgxtAyfjAmGx_MrDLkVgADBJoYx5_eE_hoTEUgQHxH3KEkyDi0j144GvI2otU9AgAPo97So55JAsfiFML2V4kCXpWQAfh_LHSfsVoN_JsLqLcvP_-_VakxlpnNkYbDYfzfzcgXvDeUAF4IhBUayNrJoo2-PWtYfberbPevNXrKSfPttrS_3--nCin20BdAMfUylwpPA29dQde7HMbF-FJ7GgORa7yNv3Ese7CWJkdcrqGcSwpp21eIGeCWnfrKf0ShzOEPR-_vFAw3M6VZIZIcUa8iBPTchEmw37uk34K0XAui-zKxmzG32xDAiGtzaZCyK863gxY19TYAk8Y2WB5-d_ch2mZgI-wTE4hsgfne1SuElxntOwS3m7ioC2hbtTKJ9PzDlgrHcaqySQufMAiB3-_5PMeY7IuVtjykfBI_brgm4IcV5DGyDH454wJ_Aej6SPXhH-oejLpVo-H9K_8JuWiwuBxzyTHUjVvn3M5m_UKLnqCBVVd4_YoiJNbxaH8RNlh6j8e0_rtQgA5NRyDkYuITDrcZs2H5j2f2tbQKr-iIgTzRBva6KqEr4-kOCD2nMF0jRXQBVjpTx3Rjn2aXBhkfrap6S8Dl_838ZrktXrz0_hoG9q4RluG39xO3D29E0gWcPv4PyMJel24O0v3YqCEx9ph7WeUDDnA4uUubEhi3WUDaiJNmhj3JlJLO0TyibtbASYAO1rquVr-VadGU8SB8ZQEqK8oJ3FKDw_9YWUJxfplWmeHJokZfyviERCbhSc5z5aODjqKxRSwkhLlMhUUwvmIRbp06UF3-1IpN-3qnbuMFPftBcI6VeSvuPentMVyCC374M4RIKGImie6PxhLdwyPd2Ua6nygy189TiZ62DAiokSxeCo2iUPU9LjFcbyV9ypDGVvETyvmFpWyIOJR3usgFu9HBmTHS09r7Mzec-rfvSbJ2dOv17oRYI1QlB9gtPBcBj8eOBisZJ_xM_Im2s3DXd0zxNZTU4-c5UlRdyRaEazbRybi8G0WDo_kZCabXQdgvXnca2Hwjefx5piwUeUDObGd5toDFvLgCFLavWDpbA5kSjS9ymxLpf6a3Q-hfFdOH0YAgOTqwq-5nxWDoVhe5UZuhetyG0jYkbqfX7KZXuDt4ds7usxBAH7BFFsJsEifS0wqZfpsbdcPj5AZpxGFgA5JLfcLpE9MydPaAJmrjBw_3Oj9MIcQ3fK3MMDLF8osuVvC7sVnjfZPvKW0ErYe8DEoAWkL-vQH_G_Q0_hFWUMPS9n2Vw3W-mk7S_MZ34pA2qgS61vIvk8FmJEvLWQuu4YUvWcwwvnxj18eGaxYTr6ok54UJ1tjvMRe-RfdRoxMyrPNnstZnW6VaVyFPLJJ4m3wH-ZYfs5sOWAtRX7dbtVjcdxlRsOh4EodLHRtigNilfrs-1nbYEAqTYDEdnf73WlO_x_-nqOScJ3yb11-DDmZdhgmB-A7BNkQQMiZGj-iDY5dTsV2JyB2dJIlGA-BjUr2mwyGQu0u66Ir0e3_SkDMmTP89z6RkdwoKFxdhe2f-E0KQCbx-jTN7vDkZJxRY-461doYxpcEWq6U3VG2pvTCXl2OGhvNhagSlD7RUNohOb1hZ-IF9jztVYp6bWi3IHH0T5-LfZNBUGPuPGWbsnA0-I62DD35xpG2TAnWejqnc5tOgdWU8yswltTldDoVCIXAtUTpWbgdPf7D70gOMXsgTgkrqLF2QHDozSUOdRPs144RqGVDU0KD2e36m0l3L94rTwI3tPkTFlchZE1Ut95K8-xRwelqqu7H18yUl9CmVnbSxewm67kdg3zbbnCsfih9Ymdkz-hobGr4bVzPmgQqejhSkeyyjLsTKCVc0WtjyhsLsjt8DrbAqab0cK02q4abiy1TamhN1EqDv4VNPPAUuxNbnsWCesvpZSCxSFLaxs6kgNUOpGoBlIQoBHZXmcBZbJZuqMPdVtLxy7Kg7Cq2JlBDalzFgzkU9bpVFJzpm3bX4qW1v5OvbmwAPoITCEkm8XqT5LTYb_Ixv2xgs4GmGfGqP1wEC99vz27dBw6IfkS7cG-FHgbfrb5nfsgoJS35Gx6FffeU2F4B3cHO_ket1SgkBditdbjDhtJ54etLJC4pXDiv9n4H6_XIfKwF0lKx2F2t7pMmQNp6U6hL68DRFINurv0xAAtGjweyFbXz75FWHZkJlBNnVg8zmlnuJ3rRiHjh8hEGalGoz32tN1ElHdK9YnW0QwiLrhzcyrqRSEXPg4ikWrRPaycakQZjCXkB5EmE0Msl8qX_yuCZxdxDjGGtGHIo2uTaLjtqOfAKKZe9cqSp5dZ4s76QpNDl-RYSXVG-Ize0A_OxavYUK6Ub-YLjtKGzDav-EFEfL75scTcYi4RzgVCYYP7J9SYnRDuqYW7I5NYPXve2A08BG1QhOMnXVDXGeFFUpPXuId8q2sFI2SCzLasJWNtgEF4x5fNNJ1QEbvq6aqaTods7TI9SJCW0ZiUH4A6U4KF7iuFqGLw3QEGiWqb1X8j_m2dROLvPoVo4_NdXaMz3IICbRdP8gmEhg4TRLS-zfmCKZb7m7GgrxJb44yIPmEKQy61lM7gfgDLGwwwRXcQDdHhJT4k8nAS08oe6c4X-btshiShXOJZuBkIvDi9aUIHOV3kqxNo1xyfDmrgifdbFQi0gLMTLBt1PG59_VY_FLFxv_jsheLjFSA4w6AgszpOA_Ak8r0yRYSQLpEhZtiEk0uoX2TsL36KKT_UUhJrUnh-Xi2t4ehU2DX41KuGBXnOaZAqjydyOUtCmlbA9QoLb3YAvR_fMMkwkUZmN9QfaqVQx01jQS4Yv0N_-70lGMwytQaiKLePgNt9HZzsb8KuL2_7AIWC7jKgdV88Jwka5LHrjuVuUq15BE0aCGOtoTGz3jz6DOzwWTVQwFOluek_yRpAlwWO13-eE_aBnSOR7jdR3wxAQ3GQwqnAcz1sws52Z3hhqf85NaSBk2pfkUfujtvJo5PetECsQJv-hk4GvFAPdGoBI3LCNfORmD0B3wrLPAsT_8hpHoowOpf8milHe3veHpYmZwj_6fIuVFeFNXLkfp1I-cGbTxA3TrU6XFi1apDdo_A3P4cMC_wXGGDCqOinYVrysC-pY9m0iQt-RW9AVu5kTjYXz2WeOhpfpsm4OJmV_uk41QdmhZoY5wkNvjTRTmQY5AHeZ8K9StMA_2xROy8wbge-94FZv3LfPMHuy2zfsSw6ydbdDfH_-I3RI1JNUF1WJrCjBuWwmQtwraCl_6vvV_PTcubEaP18PpKNI6BMKvhRzR0AkA17I8T1z5REUoYbHE2ijgH9ewCcvdpCnN-GAtqWYN9_azGp_6t0qiLNTPd6ee0h1mFS26LJtwCORbVpvGXbdUhHzElAwZttI_RxTgq2-lX9BBktNnJL-lV6h7CItHmIjFR0VSFltDWKRd63v4H24hr-Iw142AGNmEp-PKdLMYFKhrY58IRB_HSeSaM7RgmUWBWdLWs4SCgf1wBEdR3BW_sLoN7rjjJhPolgd4pLExwFz6miikl06kWtlO7MgandYAYZf_BKVViqRdPu5XusHseQxv63Tgm5SdEr_Mr-oCAeP6SqvGuvrNWbtc4MKR79BovxYE0nlDqjeEq3K-FBpExZ1AljFYGezug1BP6VGcD_Y3QCJBY4C2ZGW99hkofkqEpfF6qQuravyIib6z1An08dXVZxyQkzyyc1BMBXfuLXMctKD1Ms4fg7Jv6YU7gAiaREsk5Mux-r6LZhrWNPas0Vw0vXmu8VybRBpO5WbJ-jpvS5nciREhvAtsL0Dpj34zWAC4o29efdEqR0h14d2Xhf1-vsvdBrzD3prqMmBGagsiu6y70VNCQKr_q6MTfr_gdVgoTQ0xfQgQEjYCS9BMBscb2cZ_BqVmpcRwrB7A1hIQev31xZeDFG7Wfux8VhXMOnb26SDGM4ZVdqYQvbbn_WEs5SsyrA3yav267PnhLckNzqOaGzCFfMXQuODyFZeOjaY9MhnD3oJiUST5PHW0N82fO1F61C_zJoH0JgflhGUdK19hBUV6s94HzbmNjx1yGLqTWp3bZI_TgkTWTd1rFyG_XXTisvLtAnzPC6IbN3ymvLluBC7h1BBUfFxpRi4h9WEYTXoK0Jm0t2_IKXZk3sKtw1B5wSFOnGlOoNprnkkK2Qi38oAGr47Doyui4CbZrifvc5DbBcwx4YUb-27D4euysacYSXgVolEju507LPyW4A-zJKc04XTgE76-aEqv27Cx-PNmwrgE027Ybf3SnAHYpU8Xj-1tUyBMbqqQ8eCmZD8CJrM7eHZeQ768X35uZ7dw8yYCAyni4ZC27jMT_T17ObiEuMQxsZxXbOJSaUWvxZVgkH1bAVY88-ffGAfVyycflPmEZp05yz_Pt3e077p40UF0bYSHY5WD_2B_Fbk6_GhG86j3nvqAuEGbnsCqFRDxbQROG3T8FvlNp0pavzSn6sBYTGUmtVuDhGm5X3ZXGB4FkEALYgWt4XlOG77WB0Ufk12xJnykiF87RZq1nY8I9m_MrjtqTJen-oHLuYik9LvgGKjTErAjJvdWImuzqS7LsHVdqykzX6TzO2sn8l7BidXWCQ2SD60_wRFkrM9mk5GUwInmrUoYNW9iXlXGZeKE2Tn-DD7O2zGI9c-PkWntuWNMDNVKQhhN_pnQ1D-0woN58kS-YDhwQ3Z1flXQheQAndT30lLBI7nnOeTjVTnRUh4=",
+                    "summary": []
+                  }
+                ],
+                "provider_specific_fields": {
+                  "phase": "commentary",
+                  "openai_responses_replay": {
+                    "version": 1,
+                    "items": [
+                      {
+                        "type": "reasoning",
+                        "index": 0
+                      },
+                      {
+                        "type": "message",
+                        "parts": [
+                          266
+                        ],
+                        "phase": "commentary"
+                      },
+                      {
+                        "type": "function_call",
+                        "index": 0
+                      }
+                    ],
+                    "checksum": "847b2c2941e1960fdbc5d1b1b7ab10ec52f71990831c875b513738592f5abcf1"
+                  }
+                }
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 787,
+            "prompt_tokens": 7602,
+            "total_tokens": 8389,
+            "completion_tokens_details": {
+              "audio_tokens": null,
+              "reasoning_tokens": 120,
+              "text_tokens": null,
+              "image_tokens": null
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": null,
+              "cache_write_tokens": 799,
+              "cached_tokens": 6800,
+              "image_tokens": null,
+              "text_tokens": null,
+              "video_tokens": null,
+              "initial_prompt_tokens": null,
+              "cache_creation_tokens": 799,
+              "cache_creation_token_details": {
+                "ephemeral_5m_input_tokens": null,
+                "ephemeral_30m_input_tokens": 799,
+                "ephemeral_1h_input_tokens": null,
+                "ephemeral_12h_input_tokens": 0
+              }
+            }
+          },
+          "billing": {
+            "payer": "developer"
+          },
+          "frequency_penalty": 0.0,
+          "input_transformations": [],
+          "presence_penalty": 0.0,
+          "service_tier": "default"
+        },
+        "cost": 0.0105535,
+        "timestamp": 1798314843.33881
+      }
+    },
+    {
+      "content": "<returncode>0</returncode>\n<output>\ndifftest: /work/test_diff.py ran as tests/plugins/test_difftest.py under base, Patch 1, Patch 2\n\ntest                                                base      Patch 1   Patch 2 \ntest_get_streams_live_uses_room_stream_data         error     failed    passed    <- differs\ntest_get_streams_video_dispatches_to_video_page     error     failed    passed    <- differs\ntest_query_api_error_message_stops_live_extraction  error     failed    passed    <- differs\n\n3 of 3 tests have a different outcome under Patch 1 and Patch 2.\n\nTests that did not pass:\n  test_get_streams_live_uses_room_stream_data under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_get_streams_live_uses_room_stream_data under Patch 1: AssertionError: assert 'https://medi...le/legacy.flv' == 'https://medi...e/current.flv'\n  test_get_streams_video_dispatches_to_video_page under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_get_streams_video_dispatches_to_video_page under Patch 1: AssertionError: assert 'https://medi...le/legacy.flv' == 'https://medi...ple/video.mp4'\n  test_query_api_error_message_stops_live_extraction under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_query_api_error_message_stops_live_extraction under Patch 1: AssertionError: assert {'best': <HTT...legacy.flv']>} == {}\n</output>",
+      "extra": {
+        "raw_output": "difftest: /work/test_diff.py ran as tests/plugins/test_difftest.py under base, Patch 1, Patch 2\n\ntest                                                base      Patch 1   Patch 2 \ntest_get_streams_live_uses_room_stream_data         error     failed    passed    <- differs\ntest_get_streams_video_dispatches_to_video_page     error     failed    passed    <- differs\ntest_query_api_error_message_stops_live_extraction  error     failed    passed    <- differs\n\n3 of 3 tests have a different outcome under Patch 1 and Patch 2.\n\nTests that did not pass:\n  test_get_streams_live_uses_room_stream_data under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_get_streams_live_uses_room_stream_data under Patch 1: AssertionError: assert 'https://medi...le/legacy.flv' == 'https://medi...e/current.flv'\n  test_get_streams_video_dispatches_to_video_page under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_get_streams_video_dispatches_to_video_page under Patch 1: AssertionError: assert 'https://medi...le/legacy.flv' == 'https://medi...ple/video.mp4'\n  test_query_api_error_message_stops_live_extraction under base: streamlink.exceptions.PluginError: Unable to open URL: https://www.tiktok.com/@sample/live (No mock address: GET https://www.tiktok.com/@sample/live)\n  test_query_api_error_message_stops_live_extraction under Patch 1: AssertionError: assert {'best': <HTT...legacy.flv']>} == {}\n",
+        "returncode": 0,
+        "timestamp": 1798314851.4809084,
+        "exception_info": ""
+      },
+      "tool_call_id": "call_djakRqU8UF6IiuLGePK7ZskQ",
+      "role": "tool"
+    },
+    {
+      "content": "All three tests pass with Patch 2 and fail with Patch 1. `difftest` reported no validity warnings. The analysis, tests, and target report are ready in `/work`.",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "index": 0,
+          "function": {
+            "arguments": "{\"command\":\"echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED\"}",
+            "name": "bash"
+          },
+          "id": "call_AqpzRyBn9PARqVTUX93W1qto",
+          "type": "function"
+        }
+      ],
+      "function_call": null,
+      "reasoning_items": [
+        {
+          "type": "reasoning",
+          "id": "rs_011021c7df5e51cc006b301b64ac3487d1a61bd95f004d6f18",
+          "encrypted_content": "gAAAAABrMBtmdZCMmHpJeQs0yH0wVyvxbjdieNeTfCQRo_qu-MLLyNzQJxYuL0N-CWtMn6U3FmkE4YFkKiBTUx7icNx3eDeQMS3375Sv59r4HpUNkaxJQcLvpoI1R_5Nxoo4Vj-bfkLi4BJY-LRubsZXbvV10wvXo2T7Atw9sPX7zsAtXj7B9EiSYT9JdN8LtFw0POQbrF-IdKH2CD9ug6Tv6bS4RfYwPYC_yrlDIeEx8QjXnig_ehZU6Wk718S_ryWzms-ZJU9hzyKH1j7vWa3UCQivcTlBMlamxmA_Xt1RC8NESmDaRH8EFx3IHSbwYNDoLOcbVx5qc7Bfz6SPljmcVU8xlcLtzTHqYlevEmbvOevc2zN6ZhGlA43es8i0292IKVQmNTRgybvewVRMVNCUXg2lxJzSWRELBGeTzScmQhlHX7tPbskBKJRl5zv3q8Q95tC0QOEQmlFpYn0jD3vOGtcDmCKXzWALY_5_ibSbiU1k8E8HlRXiQt66ihQ5h2PJfn-bf4b4J6Iank-Yhd2Rq-OokgQkU-6IU7xNLx4tcUJlutjGju3z7fnq7wo7xTNhVqpvLpoAMfINorxyzby7R5riiTdkVGBuPP8lGmqx4n3-6H0AB-gvRspy8cUT_GmQVu5mGnWp0MwqVjtLaCUm7hDEyHgsZcVxfV42ehJyI-j0jh0fWGLXdXp1bXXqxn4wo017SqALEzFM-y8W3PQOpmr6vUzG_nJ5Hy51yiVWPgXWYjrK0C7ayE06QMNT6IrJc30Z27LavMvtsKLhH8w3QJT-3WgBfuSwh8bMaJ4xb6MBveYEBAe8_kBpT4AYZhKpjq_tBnTKuHW6qe8_RTB5mjSGtMm5zAnRkLK8bjXfaJyuFhzcA0B90TNtcKpEaC91L0nRFOCa9KOwvVRw4NVj7WemGotYvmM3HR8Vwq4CVfHZ3zXjh5BJMWjLU0LwwtayFmH027KaO5DQeXUD59kaJaIdXKj536eNmoUm9-1z8cH7ON7K3iNdmuBxBYIift5KS513P0OE-BMWap6OwnlkMrjoJfbp_rvWGNPlIMZVsAZb-_oBDH-kDHnvudkygdKUcPXUZZTJLMoO3YJAiIqylgcyU4j-iikvfWV5V2wFgfb0nCyIz91GBUWVwiju0qX2PJl-Oi8ltPOQFCmEaLJmD5IE6C2imzlo8i_XwaknhgUO3Y3jUrWhom2K6BwinIR5s3FQrrmU2prkVHqpr-v1ntZE6bClrDfE6o3i79TqinXfvQc2q8-jY6MDChyhlcMmx2J0iNdkHMnvNET8OVKR1H87t1H0L9jKMM9zWikbWQxAjHOJs-2LDdB8ycxqVJJiz84ChPQz79pq4YcAV9lR8hS6Pna-suvO82b795xxur3VJkf3FPV9Z85G04guUAanIWVsx04m1aTe6HViiKp4Hr8pbIaMw2S_SMAtU9-ZOEe2CsPpcYd12CviZKfLwRpNG1Z4X6bAWcHva8Vqsgf7Lo0NP1Y6k1HeKt7pZqH6DjRwFqQp4N_8q50GmEDi9PcnK6AqjOYo0vmq3O9cKPQCkLEsDXNSvWg06MnYzIDk993CigFUly1vsteZZBCDYS1DS90nRqmwW55JMgTSvJJPUZJ7-hlJhl0yhZZG8CQirKnG6eFsQtO60vsCrHIHxq8p_R2_U88xjUoWDmpiK5Kc21NFG0DsYKYuBzXSR9lmsE7KZNvr0dJaAB2031LtH2IUDDxrNd0qO8cLbiSB2Z2_R5e7vMFo0mD4x5IyzDJVaG3xp_bOywgzZQfqlRBenM_u8HsAtIB1BPgFfw6BbAXK-8OB5_IvBNhNQODlFzChjOnKGV6pwjP8dAoS9Ru30POcQyl5JIyUEYJUHCFS2X6GVjtxoHifRuqfpAaM1xBqqelqo2ya0CPTkURvDXdWcFuVwsSBJizd_TQBOhM7ip0u5Cp8EbujH2wVodRjM8KaAG6J0i89QxrMAD_qvJbieHbWC4mYXKXuDwXx9MfLPtnSivky4OMyEWBV4q811lbJVc0Pjh_EIhfMfboCMDpgOEuKoEdBgldSG43tecx7rQc29SyWg_WUUx2wE-6juTs4B-pLlSeglYA4tSpMDJs4HjET1Ep630MGmtkCSVlnbCGaRZmV3kLYb-r4tg-ESJ2kq2ueIWGcOyxGstRaWC4g_AjDTMNfwDimCDvGDkelLCPUKYqj-LGx8CFsQvG1ZTR9nLcd5jpr5KDQVC0fdpFbWILM44skHy8JfUdeNEO1ZUk57ecI0rLpPHnO2wUBQB3PamCVIYa3K_SzeOcyCz4FVIlIC5aU8ycXGEKkEDx8fD6BUNEO6l4py_dj5omMUANUzSUE6eBM4hu3EJWK4ViYpjfG3tzXYBtWTFhIgLwms5xz2wSnNnjaostPn5qg5fMzx_9V-jWVdQax2kHXeMTAPFEttdEtkY60x-AbnTzfbzYl66O2CTxYZ5hGW6zRlJ1hIDqEG8bDJUaQRRPAPPD95PuaJrwJbY4KvHvU7VTBB7Ul61ISVSM3wFTU3-tQNiNzXvRdUtFqHq-FWlZcyzBLzPg_1HMMqua9BSsPE79Mpiiq7_en8IVSQlVW6PEU9jYEJJxbDdnaeATO8BQuBM46kSqFJnsPRfRCPOb0x2LVq-82XLiLYf75hXqrROpzP4X-oO84ZFMcScGltOjh4qzo4tBGtBAc_G6RfUIP73_RQiFDSHBwHbHQ7XzxTRIXIUf3wwD82WYhO9U6gvX1HBaj5HZ4ghKN2JdCfWCe7FvlyVcUvYNostmv7gwUJVByKLYOaAEV4_3c1_SpYr-00g93BN2uKTU03SGHY6D0ET8VaVjrUmRq192mO9ticPPFatE8Id3bt1F8DQ4aKsLATGCI7c0rVO6AbfzuAGlh2MRmQWg6wYxBUlSUwXdvzWHgR9biHjpfWCQ0GNq-zpeWegMHud1Lmmtmnm0BVagKywA-IgC_bSBoEjMU0WfxbwJBo_zp9bvbLx5_B1jCWYIH1AMQrThq9Vms_HXKkBJODfXsv92Gt2fSj5_cUZpsGlAvcbK_TcaN48-1Yh4XS6mmv5WBQuJFtjP-9_KMtBLSFFcm18cgsLdFJRNsQTXebMCQGsKTQ3eqqs7yeDCrmWPBuprNsTBIkBO2AdH7kL_XO2lRYv90kX41k80-mElQ2eOtDUS2tJLeghOz1NR9g06yvIG2Ag890LhtRFKa3ksrd4WG_qThfGoHULO-n4EiWRKGgeeh85kp-NNLyGseoZB8qngLF87pbG0Kec1jwR4BEr-FeJb1ayBvuXK4KTtxsQrqpNB81Fa9da6Tx_d6TlKxXc1eA2momFF7nY2VTyk7ft56eJZN_DD3-Nx3AijrDr6-2By6qiAwdARHFeHXVgd89Dlfe2lou0PwqPzAIURFrDOZttE-15gX0KSIhG9Vxckim1Ckl0072OYTgsEJXCrUuu1ZUnMapFe0yyNwevrxICPsdqk2ef_TXlGkyeymE3B8p8PUhrHrL0UsZgny2P5sG7FKisSBdWly8RmNDM00Zt4tahPln6PXtMtJKRMlBbpSnHaUVPzP-qNv7loiPqDYbMoWy919jDl2KGzQsiPl0whJghTO4xkJsbre6NjorIu1RkrsIgn3PGV9H1srLOKvq-NTgGo5tktn8wJKpaXtG0Ybs6ehIssLER-7NcCDPgmvyBOnBt03SHvrtjfDseW2yqDht3EyEJIjxRUzOccoNXUW46ioAatG7ZliKwgupVPiLZDbfPEc43weP5k=",
+          "summary": []
+        }
+      ],
+      "provider_specific_fields": {
+        "phase": "commentary",
+        "openai_responses_replay": {
+          "version": 1,
+          "items": [
+            {
+              "type": "reasoning",
+              "index": 0
+            },
+            {
+              "type": "message",
+              "parts": [
+                159
+              ],
+              "phase": "commentary"
+            },
+            {
+              "type": "function_call",
+              "index": 0
+            }
+          ],
+          "checksum": "2ae33fc06344e992c8a71ecd96d85464a848f233c0273f63d4943e849ab1374c"
+        }
+      },
+      "extra": {
+        "actions": [
+          {
+            "command": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED",
+            "tool_call_id": "call_AqpzRyBn9PARqVTUX93W1qto"
+          }
+        ],
+        "response": {
+          "id": "resp_011021c7df5e51cc006b301b63957087d1a85384af29ef1df3",
+          "created": 1798314851,
+          "model": "gpt-6.1-sol",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "index": 0,
+              "message": {
+                "content": "All three tests pass with Patch 2 and fail with Patch 1. `difftest` reported no validity warnings. The analysis, tests, and target report are ready in `/work`.",
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"command\":\"echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED\"}",
+                      "name": "bash"
+                    },
+                    "id": "call_AqpzRyBn9PARqVTUX93W1qto",
+                    "type": "function"
+                  }
+                ],
+                "function_call": null,
+                "reasoning_items": [
+                  {
+                    "type": "reasoning",
+                    "id": "rs_011021c7df5e51cc006b301b64ac3487d1a61bd95f004d6f18",
+                    "encrypted_content": "gAAAAABrMBtmdZCMmHpJeQs0yH0wVyvxbjdieNeTfCQRo_qu-MLLyNzQJxYuL0N-CWtMn6U3FmkE4YFkKiBTUx7icNx3eDeQMS3375Sv59r4HpUNkaxJQcLvpoI1R_5Nxoo4Vj-bfkLi4BJY-LRubsZXbvV10wvXo2T7Atw9sPX7zsAtXj7B9EiSYT9JdN8LtFw0POQbrF-IdKH2CD9ug6Tv6bS4RfYwPYC_yrlDIeEx8QjXnig_ehZU6Wk718S_ryWzms-ZJU9hzyKH1j7vWa3UCQivcTlBMlamxmA_Xt1RC8NESmDaRH8EFx3IHSbwYNDoLOcbVx5qc7Bfz6SPljmcVU8xlcLtzTHqYlevEmbvOevc2zN6ZhGlA43es8i0292IKVQmNTRgybvewVRMVNCUXg2lxJzSWRELBGeTzScmQhlHX7tPbskBKJRl5zv3q8Q95tC0QOEQmlFpYn0jD3vOGtcDmCKXzWALY_5_ibSbiU1k8E8HlRXiQt66ihQ5h2PJfn-bf4b4J6Iank-Yhd2Rq-OokgQkU-6IU7xNLx4tcUJlutjGju3z7fnq7wo7xTNhVqpvLpoAMfINorxyzby7R5riiTdkVGBuPP8lGmqx4n3-6H0AB-gvRspy8cUT_GmQVu5mGnWp0MwqVjtLaCUm7hDEyHgsZcVxfV42ehJyI-j0jh0fWGLXdXp1bXXqxn4wo017SqALEzFM-y8W3PQOpmr6vUzG_nJ5Hy51yiVWPgXWYjrK0C7ayE06QMNT6IrJc30Z27LavMvtsKLhH8w3QJT-3WgBfuSwh8bMaJ4xb6MBveYEBAe8_kBpT4AYZhKpjq_tBnTKuHW6qe8_RTB5mjSGtMm5zAnRkLK8bjXfaJyuFhzcA0B90TNtcKpEaC91L0nRFOCa9KOwvVRw4NVj7WemGotYvmM3HR8Vwq4CVfHZ3zXjh5BJMWjLU0LwwtayFmH027KaO5DQeXUD59kaJaIdXKj536eNmoUm9-1z8cH7ON7K3iNdmuBxBYIift5KS513P0OE-BMWap6OwnlkMrjoJfbp_rvWGNPlIMZVsAZb-_oBDH-kDHnvudkygdKUcPXUZZTJLMoO3YJAiIqylgcyU4j-iikvfWV5V2wFgfb0nCyIz91GBUWVwiju0qX2PJl-Oi8ltPOQFCmEaLJmD5IE6C2imzlo8i_XwaknhgUO3Y3jUrWhom2K6BwinIR5s3FQrrmU2prkVHqpr-v1ntZE6bClrDfE6o3i79TqinXfvQc2q8-jY6MDChyhlcMmx2J0iNdkHMnvNET8OVKR1H87t1H0L9jKMM9zWikbWQxAjHOJs-2LDdB8ycxqVJJiz84ChPQz79pq4YcAV9lR8hS6Pna-suvO82b795xxur3VJkf3FPV9Z85G04guUAanIWVsx04m1aTe6HViiKp4Hr8pbIaMw2S_SMAtU9-ZOEe2CsPpcYd12CviZKfLwRpNG1Z4X6bAWcHva8Vqsgf7Lo0NP1Y6k1HeKt7pZqH6DjRwFqQp4N_8q50GmEDi9PcnK6AqjOYo0vmq3O9cKPQCkLEsDXNSvWg06MnYzIDk993CigFUly1vsteZZBCDYS1DS90nRqmwW55JMgTSvJJPUZJ7-hlJhl0yhZZG8CQirKnG6eFsQtO60vsCrHIHxq8p_R2_U88xjUoWDmpiK5Kc21NFG0DsYKYuBzXSR9lmsE7KZNvr0dJaAB2031LtH2IUDDxrNd0qO8cLbiSB2Z2_R5e7vMFo0mD4x5IyzDJVaG3xp_bOywgzZQfqlRBenM_u8HsAtIB1BPgFfw6BbAXK-8OB5_IvBNhNQODlFzChjOnKGV6pwjP8dAoS9Ru30POcQyl5JIyUEYJUHCFS2X6GVjtxoHifRuqfpAaM1xBqqelqo2ya0CPTkURvDXdWcFuVwsSBJizd_TQBOhM7ip0u5Cp8EbujH2wVodRjM8KaAG6J0i89QxrMAD_qvJbieHbWC4mYXKXuDwXx9MfLPtnSivky4OMyEWBV4q811lbJVc0Pjh_EIhfMfboCMDpgOEuKoEdBgldSG43tecx7rQc29SyWg_WUUx2wE-6juTs4B-pLlSeglYA4tSpMDJs4HjET1Ep630MGmtkCSVlnbCGaRZmV3kLYb-r4tg-ESJ2kq2ueIWGcOyxGstRaWC4g_AjDTMNfwDimCDvGDkelLCPUKYqj-LGx8CFsQvG1ZTR9nLcd5jpr5KDQVC0fdpFbWILM44skHy8JfUdeNEO1ZUk57ecI0rLpPHnO2wUBQB3PamCVIYa3K_SzeOcyCz4FVIlIC5aU8ycXGEKkEDx8fD6BUNEO6l4py_dj5omMUANUzSUE6eBM4hu3EJWK4ViYpjfG3tzXYBtWTFhIgLwms5xz2wSnNnjaostPn5qg5fMzx_9V-jWVdQax2kHXeMTAPFEttdEtkY60x-AbnTzfbzYl66O2CTxYZ5hGW6zRlJ1hIDqEG8bDJUaQRRPAPPD95PuaJrwJbY4KvHvU7VTBB7Ul61ISVSM3wFTU3-tQNiNzXvRdUtFqHq-FWlZcyzBLzPg_1HMMqua9BSsPE79Mpiiq7_en8IVSQlVW6PEU9jYEJJxbDdnaeATO8BQuBM46kSqFJnsPRfRCPOb0x2LVq-82XLiLYf75hXqrROpzP4X-oO84ZFMcScGltOjh4qzo4tBGtBAc_G6RfUIP73_RQiFDSHBwHbHQ7XzxTRIXIUf3wwD82WYhO9U6gvX1HBaj5HZ4ghKN2JdCfWCe7FvlyVcUvYNostmv7gwUJVByKLYOaAEV4_3c1_SpYr-00g93BN2uKTU03SGHY6D0ET8VaVjrUmRq192mO9ticPPFatE8Id3bt1F8DQ4aKsLATGCI7c0rVO6AbfzuAGlh2MRmQWg6wYxBUlSUwXdvzWHgR9biHjpfWCQ0GNq-zpeWegMHud1Lmmtmnm0BVagKywA-IgC_bSBoEjMU0WfxbwJBo_zp9bvbLx5_B1jCWYIH1AMQrThq9Vms_HXKkBJODfXsv92Gt2fSj5_cUZpsGlAvcbK_TcaN48-1Yh4XS6mmv5WBQuJFtjP-9_KMtBLSFFcm18cgsLdFJRNsQTXebMCQGsKTQ3eqqs7yeDCrmWPBuprNsTBIkBO2AdH7kL_XO2lRYv90kX41k80-mElQ2eOtDUS2tJLeghOz1NR9g06yvIG2Ag890LhtRFKa3ksrd4WG_qThfGoHULO-n4EiWRKGgeeh85kp-NNLyGseoZB8qngLF87pbG0Kec1jwR4BEr-FeJb1ayBvuXK4KTtxsQrqpNB81Fa9da6Tx_d6TlKxXc1eA2momFF7nY2VTyk7ft56eJZN_DD3-Nx3AijrDr6-2By6qiAwdARHFeHXVgd89Dlfe2lou0PwqPzAIURFrDOZttE-15gX0KSIhG9Vxckim1Ckl0072OYTgsEJXCrUuu1ZUnMapFe0yyNwevrxICPsdqk2ef_TXlGkyeymE3B8p8PUhrHrL0UsZgny2P5sG7FKisSBdWly8RmNDM00Zt4tahPln6PXtMtJKRMlBbpSnHaUVPzP-qNv7loiPqDYbMoWy919jDl2KGzQsiPl0whJghTO4xkJsbre6NjorIu1RkrsIgn3PGV9H1srLOKvq-NTgGo5tktn8wJKpaXtG0Ybs6ehIssLER-7NcCDPgmvyBOnBt03SHvrtjfDseW2yqDht3EyEJIjxRUzOccoNXUW46ioAatG7ZliKwgupVPiLZDbfPEc43weP5k=",
+                    "summary": []
+                  }
+                ],
+                "provider_specific_fields": {
+                  "phase": "commentary",
+                  "openai_responses_replay": {
+                    "version": 1,
+                    "items": [
+                      {
+                        "type": "reasoning",
+                        "index": 0
+                      },
+                      {
+                        "type": "message",
+                        "parts": [
+                          159
+                        ],
+                        "phase": "commentary"
+                      },
+                      {
+                        "type": "function_call",
+                        "index": 0
+                      }
+                    ],
+                    "checksum": "2ae33fc06344e992c8a71ecd96d85464a848f233c0273f63d4943e849ab1374c"
+                  }
+                }
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 90,
+            "prompt_tokens": 8808,
+            "total_tokens": 8898,
+            "completion_tokens_details": {
+              "audio_tokens": null,
+              "reasoning_tokens": 11,
+              "text_tokens": null,
+              "image_tokens": null
+            },
+            "prompt_tokens_details": {
+              "audio_tokens": null,
+              "cache_write_tokens": 1206,
+              "cached_tokens": 7599,
+              "image_tokens": null,
+              "text_tokens": null,
+              "video_tokens": null,
+              "initial_prompt_tokens": null,
+              "cache_creation_tokens": 1206,
+              "cache_creation_token_details": {
+                "ephemeral_5m_input_tokens": null,
+                "ephemeral_30m_input_tokens": 1206,
+                "ephemeral_1h_input_tokens": null,
+                "ephemeral_12h_input_tokens": 0
+              }
+            }
+          },
+          "billing": {
+            "payer": "developer"
+          },
+          "frequency_penalty": 0.0,
+          "input_transformations": [],
+          "presence_penalty": 0.0,
+          "service_tier": "default"
+        },
+        "cost": 0.0046809,
+        "timestamp": 1798314854.3800054
+      }
+    },
+    {
+      "role": "exit",
+      "content": "TESTS_SUBMITTED\n",
+      "extra": {
+        "exit_status": "Submitted",
+        "submission": "TESTS_SUBMITTED\n"
       }
     }
   ],
