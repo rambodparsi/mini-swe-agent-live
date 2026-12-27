@@ -44,7 +44,10 @@ def benchmark_run(cfg: Config, row: dict, name: str) -> dict:
         for c in row["rebuild_cmds"]:
             box.execute(c, timeout=timeout)
         for c in row["test_cmds"]:
+            start = time.time()
             log += box.execute(c, timeout=timeout)["output"] + "\n"
+            if time.time() - start >= timeout - 60:  # unfinished tests would count as failed: no result, retried
+                raise RuntimeError(f"the benchmark run of {name} reached the time limit ({timeout} s)")
     finally:
         box.cleanup()
     folder = cfg.out("benchmark", row["instance_id"])

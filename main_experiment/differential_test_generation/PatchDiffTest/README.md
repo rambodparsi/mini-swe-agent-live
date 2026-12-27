@@ -16,7 +16,7 @@ M=main_experiment/differential_test_generation/PatchDiffTest
 python $M/run.py new                         # a new run folder: runs/<sample set>/run_<N>/
 python $M/run.py prepare                     # 1 · patches/, pairs.csv
 python $M/run.py static                      # 2 · static_pairs.csv, changed_functions.csv
-python $M/run.py baseline --workers 12       # 3 · Docker: benchmark.csv, roles.csv, targets.csv, devsuite/, ...
+python $M/run.py baseline --workers 8        # 3 · Docker: benchmark.csv, roles.csv, targets.csv, devsuite/, ...
 python $M/run.py generate --workers 12       # 4 · Docker + LLM: generation/, runs.csv
 python $M/run.py validate --workers 8        # 5 · Docker: tests.csv, coverage.csv, pair_results.csv
 python $M/run.py report                      # SUMMARY.md and figures/: time, tokens and cost, results
@@ -56,7 +56,11 @@ then only rebuilds its summaries; no, the default, runs stage 3 again. Without a
 Stages 3-5 run one job per container in parallel (stage 3: three benchmark runs and four developer-suite runs per
 task; stages 4 and 5: one job per pair). `--workers` sets how many containers run at once (default: `workers` in
 `config.yaml`, 8); each container gets 4 CPUs and 16 GB. Stage 5 measures stability over ten runs, so give it fewer
-workers than the machine has cores divided by 4, to keep timing-dependent tests from becoming flaky through load. On a
+workers than the machine has cores divided by 4, to keep timing-dependent tests from becoming flaky through load.
+The same holds for stage 3: with 12 workers on 32 cores (48 CPUs asked for), run_1's developer suites ran 1.3 times
+slower than the dry-run's (median), the longest ones three times slower, and privacyidea-4233 reached the 4-hour limit.
+A benchmark run that reaches the time limit is an error and is retried, since its unfinished tests would count as
+failed. On a
 terminal a live panel shows progress, result counts and the running jobs; in a log file each finished job is one
 line. A job that fails is counted as `error` and written to `errors_stage<N>.txt` in the run folder (in stage 4 also an
 agent run in which the model never answered, e.g. because the API refused for quota or key); the others go on,
