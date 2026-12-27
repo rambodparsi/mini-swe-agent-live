@@ -11,6 +11,7 @@ import yaml
 MODULE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODULE))
 from patchdifftest import runs  # noqa: E402
+from patchdifftest.display import interleave  # noqa: E402
 from patchdifftest.common import MODULE, PATCHES, read_csv, runner, task_runner  # noqa: E402
 from patchdifftest.container.dt_validity import check  # noqa: E402
 from patchdifftest.marks import marks  # noqa: E402
@@ -234,3 +235,8 @@ def test_outcomes_of_a_killed_suite_are_recovered_test_by_test(tmp_path):
     assert recover_outcomes(tmp_path) is True and not (tmp_path / "outcomes.partial.jsonl").exists()
     assert json.loads((tmp_path / "outcomes.json").read_text()) == {"test_x.py::test_a": "passed", "test_x.py::test_b": "failed"}
     assert list(json.loads((tmp_path / "details.json").read_text())) == ["test_x.py::test_b"]
+
+
+def test_jobs_of_one_task_are_spread_round_robin():
+    jobs = [("a", 1), ("a", 2), ("a", 3), ("b", 1), ("c", 1), ("c", 2)]
+    assert interleave(jobs) == [("a", 1), ("b", 1), ("c", 1), ("a", 2), ("c", 2), ("a", 3)]

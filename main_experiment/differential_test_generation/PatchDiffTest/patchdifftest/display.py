@@ -79,6 +79,16 @@ class Display:
                 self.console.print(f"[{self.done}/{self.total}] {task} {job}: {result} ({minutes:.1f} min)")
 
 
+def interleave(jobs: list[tuple]) -> list[tuple]:
+    """Jobs ordered round-robin by task, so that the jobs of one task do not all run at once: several containers of the
+    same large suite slow each other down far more than other work does."""
+    by_task = {}
+    for job in jobs:
+        by_task.setdefault(job[0], []).append(job)
+    rounds = max(map(len, by_task.values()), default=0)
+    return [group[i] for i in range(rounds) for group in by_task.values() if i < len(group)]
+
+
 def run_jobs(cfg, stage: str, jobs: list[tuple[str, str, Callable]], workers: int, skipped: int) -> dict:
     """jobs: (task, item, function returning a result label, or a label and extra columns of timing.csv). Returns the
     counts that run.json records."""
@@ -108,7 +118,7 @@ def run_jobs(cfg, stage: str, jobs: list[tuple[str, str, Callable]], workers: in
         display.finished(w, task, name, result)
 
     with Display(title, len(jobs), workers, skipped) as display, ThreadPoolExecutor(workers) as pool:
-        futures = [pool.submit(work, task, name, fn, display) for task, name, fn in jobs]
+        futures = [pool.submit(work, task, name, fn, display) for task, name, fn in interleave(jobs)]
         try:
             for f in as_completed(futures):
                 f.result()
