@@ -1,0 +1,857 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. sphinx/ext/autodoc/__init__.py - ClassDocumenter::format_signature
+2. sphinx/ext/autodoc/__init__.py - FunctionDocumenter::format_signature
+3. sphinx/ext/autodoc/__init__.py - MethodDocumenter::format_signature
+4. sphinx/pycode/__init__.py - ModuleAnalyzer::get_module_source
+5. sphinx/pycode/parser.py - Parser::__init__
+6. sphinx/pycode/__init__.py - ModuleAnalyzer::find_attr_docs (reaches sphinx/pycode/__init__.py - ModuleAnalyzer::analyze)
+7. sphinx/pycode/parser.py - Parser::parse (reaches sphinx/pycode/parser.py - Parser::parse_comments)
+8. sphinx/ext/autodoc/__init__.py - Documenter::generate (reaches sphinx/ext/autodoc/importer.py - import_object)
+9. sphinx/ext/autosummary/__init__.py - import_by_name (reaches sphinx/ext/autodoc/importer.py - import_module)
+10. sphinx/ext/autodoc/importer.py - _StubFileLoader::get_source (changed by a patch; no developer test reaches it)
+</functions_to_test>
+
+<patch_1>
+diff --git a/sphinx/ext/autodoc/importer.py b/sphinx/ext/autodoc/importer.py
+index ab12df51097..c51a124cd5c 100644
+--- a/sphinx/ext/autodoc/importer.py
++++ b/sphinx/ext/autodoc/importer.py
+@@ -9,6 +9,10 @@
+ import traceback
+ import typing
+ from enum import Enum
++from importlib.abc import FileLoader
++from importlib.machinery import EXTENSION_SUFFIXES
++from importlib.util import decode_source, find_spec, module_from_spec, spec_from_loader
++from pathlib import Path
+ from typing import TYPE_CHECKING, NamedTuple
+ 
+ from sphinx.errors import PycodeError
+@@ -32,6 +36,7 @@
+ 
+     from sphinx.ext.autodoc import ObjectMember
+ 
++_NATIVE_SUFFIXES: frozenset[str] = frozenset({'.pyx', *EXTENSION_SUFFIXES})
+ logger = logging.getLogger(__name__)
+ 
+ 
+@@ -150,14 +155,76 @@ def unmangle(subject: Any, name: str) -> str | None:
+     return name
+ 
+ 
+-def import_module(modname: str) -> Any:
+-    """Call importlib.import_module(modname), convert exceptions to ImportError."""
++def import_module(modname: str, try_reload: bool = False) -> Any:
++    if modname in sys.modules:
++        return sys.modules[modname]
++
++    original_module_names = frozenset(sys.modules)
+     try:
+-        return importlib.import_module(modname)
++        spec = find_spec(modname)
++        if spec is None:
++            msg = f'No module named {modname!r}'
++            raise ModuleNotFoundError(msg, name=modname)  # NoQA: TRY301
++        pyi_path = None
++        if spec.origin is not None:
++            # Try finding a spec for a '.pyi' stubs file for native modules.
++            for suffix in _NATIVE_SUFFIXES:
++                if not spec.origin.endswith(suffix):
++                    continue
++                pyi_path = Path(spec.origin.removesuffix(suffix) + '.pyi')
++                if not pyi_path.is_file():
++                    continue
++                pyi_loader = _StubFileLoader(modname, path=str(pyi_path))
++                pyi_spec = spec_from_loader(modname, loader=pyi_loader)
++                if pyi_spec is not None:
++                    spec = pyi_spec
++                    break
++        if pyi_path is None:
++            module = importlib.import_module(modname)
++        else:
++            if spec.loader is None:
++                msg = 'missing loader'
++                raise ImportError(msg, name=spec.name)  # NoQA: TRY301
++            sys.modules[modname] = module = module_from_spec(spec)
++            spec.loader.exec_module(module)
++    except ImportError:
++        raise
+     except BaseException as exc:
+         # Importing modules may cause any side effects, including
+         # SystemExit, so we need to catch all errors.
+         raise ImportError(exc, traceback.format_exc()) from exc
++    if try_reload and os.environ.get('SPHINX_AUTODOC_RELOAD_MODULES'):
++        new_modules = [m for m in sys.modules if m not in original_module_names]
++        # Try reloading modules with ``typing.TYPE_CHECKING == True``.
++        try:
++            typing.TYPE_CHECKING = True
++            # Ignore failures; we've already successfully loaded these modules
++            with contextlib.suppress(ImportError, KeyError):
++                for m in new_modules:
++                    mod_path = getattr(sys.modules[m], '__file__', '')
++                    if mod_path and mod_path.endswith('.pyi'):
++                        continue
++                    _reload_module(sys.modules[m])
++        finally:
++            typing.TYPE_CHECKING = False
++        module = sys.modules[modname]
++    return module
++
++
++class _StubFileLoader(FileLoader):
++    """Load modules from ``.pyi`` stub files."""
++
++    def get_source(self, fullname: str) -> str:
++        path = self.get_filename(fullname)
++        for suffix in _NATIVE_SUFFIXES:
++            if not path.endswith(suffix):
++                continue
++            path = path.removesuffix(suffix) + '.pyi'
++        try:
++            source_bytes = self.get_data(path)
++        except OSError as exc:
++            raise ImportError from exc
++        return decode_source(source_bytes)
+ 
+ 
+ def _reload_module(module: ModuleType) -> Any:
+@@ -187,22 +254,7 @@ def import_object(
+         objpath = objpath.copy()
+         while module is None:
+             try:
+-                original_module_names = frozenset(sys.modules)
+-                module = import_module(modname)
+-                if os.environ.get('SPHINX_AUTODOC_RELOAD_MODULES'):
+-                    new_modules = [
+-                        m for m in sys.modules if m not in original_module_names
+-                    ]
+-                    # Try reloading modules with ``typing.TYPE_CHECKING == True``.
+-                    try:
+-                        typing.TYPE_CHECKING = True
+-                        # Ignore failures; we've already successfully loaded these modules
+-                        with contextlib.suppress(ImportError, KeyError):
+-                            for m in new_modules:
+-                                _reload_module(sys.modules[m])
+-                    finally:
+-                        typing.TYPE_CHECKING = False
+-                    module = sys.modules[modname]
++                module = import_module(modname, try_reload=True)
+                 logger.debug('[autodoc] import %s => %r', modname, module)
+             except ImportError as exc:
+                 logger.debug('[autodoc] import %s => failed', modname)
+@@ -249,7 +301,8 @@ def import_object(
+         if isinstance(exc, ImportError):
+             # import_module() raises ImportError having real exception obj and
+             # traceback
+-            real_exc, traceback_msg = exc.args
++            real_exc = exc.args[0]
++            traceback_msg = traceback.format_exception(exc)
+             if isinstance(real_exc, SystemExit):
+                 errmsg += (
+                     '; the module executes module level statement '
+</patch_1>
+
+<patch_2>
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index ff91e1b2c..ebac6c030 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -589,6 +589,79 @@ def format_signature(self, **kwargs: Any) -> str:
+         else:
+             return ''
+ 
++    def _format_stub_signatures(self, **kwargs: Any) -> str | None:
++        """Format signatures from a native module's stub, without importing it."""
++        if (
++            self.args is not None
++            or self.analyzer is None
++            or not self.analyzer.srcname.endswith('.pyi')
++        ):
++            return None
++
++        qualname = '.'.join(self.objpath)
++        is_class = self.objtype in {'class', 'exception'}
++        if is_class:
++            for method in ('__init__', '__new__'):
++                if f'{qualname}.{method}' in self.analyzer.signatures:
++                    qualname = f'{qualname}.{method}'
++                    break
++            else:
++                return None
++
++        signatures = self.analyzer.overloads.get(qualname)
++        if not signatures:
++            signature = self.analyzer.signatures.get(qualname)
++            if signature is None:
++                return None
++            signatures = [signature]
++
++        bound = is_class or (
++            self.objtype == 'method'
++            and not inspect.isstaticmethod(
++                self.object, cls=self.parent, name=self.object_name
++            )
++        )
++        if self.config.autodoc_typehints in {'none', 'description'}:
++            kwargs.setdefault('show_annotation', False)
++        if self.config.autodoc_typehints_format == 'short':
++            kwargs.setdefault('unqualified_typehints', True)
++        if is_class:
++            kwargs.setdefault('show_return_annotation', False)
++
++        result = []
++        namespace = vars(sys.modules[self.analyzer.modname])
++        for signature in signatures:
++            signature = evaluate_signature(
++                signature, namespace, self.config.autodoc_type_aliases
++            )
++            if bound:
++                parameters = list(signature.parameters.values())
++                if parameters and parameters[0].kind in {
++                    Parameter.POSITIONAL_ONLY,
++                    Parameter.POSITIONAL_OR_KEYWORD,
++                }:
++                    signature = signature.replace(parameters=parameters[1:])
++            formatted = stringify_signature(signature, **kwargs)
++            if self.config.strip_signature_backslash:
++                formatted = formatted.replace('\\', '\\\\')
++            match = re.match(r'^(\(.*\))\s+->\s+(.*)$', formatted)
++            args, retann = match.groups() if match else (formatted, None)
++            processed = self._events.emit_firstresult(
++                'autodoc-process-signature',
++                self.objtype,
++                self.fullname,
++                self.object,
++                self.options,
++                args,
++                retann,
++            )
++            if processed:
++                args, retann = processed
++            result.append(
++                args + (f' -> {retann}' if retann else '') if args is not None else ''
++            )
++        return '\n'.join(result)
++
+     def add_directive_header(self, sig: str) -> None:
+         """Add the directive header and options to the generated content."""
+         domain = getattr(self, 'domain', 'py')
+@@ -1499,6 +1572,10 @@ def add_directive_header(self, sig: str) -> None:
+             self.add_line('   :async:', sourcename)
+ 
+     def format_signature(self, **kwargs: Any) -> str:
++        stub_signature = self._format_stub_signatures(**kwargs)
++        if stub_signature is not None:
++            return stub_signature
++
+         if self.config.autodoc_typehints_format == 'short':
+             kwargs.setdefault('unqualified_typehints', True)
+ 
+@@ -1824,6 +1901,10 @@ def format_signature(self, **kwargs: Any) -> str:
+             # do not show signatures
+             return ''
+ 
++        stub_signature = self._format_stub_signatures(**kwargs)
++        if stub_signature is not None:
++            return stub_signature
++
+         if self.config.autodoc_typehints_format == 'short':
+             kwargs.setdefault('unqualified_typehints', True)
+ 
+@@ -2463,6 +2544,10 @@ def document_members(self, all_members: bool = False) -> None:
+         pass
+ 
+     def format_signature(self, **kwargs: Any) -> str:
++        stub_signature = self._format_stub_signatures(**kwargs)
++        if stub_signature is not None:
++            return stub_signature
++
+         if self.config.autodoc_typehints_format == 'short':
+             kwargs.setdefault('unqualified_typehints', True)
+ 
+diff --git a/sphinx/pycode/__init__.py b/sphinx/pycode/__init__.py
+index 802ae14a4..2fd3a868b 100644
+--- a/sphinx/pycode/__init__.py
++++ b/sphinx/pycode/__init__.py
+@@ -4,6 +4,7 @@
+ 
+ import tokenize
+ from importlib import import_module
++from importlib.machinery import EXTENSION_SUFFIXES
+ from typing import TYPE_CHECKING
+ 
+ from sphinx.errors import PycodeError
+@@ -21,6 +22,7 @@ class ModuleAnalyzer:
+     attr_docs: dict[tuple[str, str], list[str]]
+     finals: list[str]
+     overloads: dict[str, list[Signature]]
++    signatures: dict[str, Signature]
+     tagorder: dict[str, int]
+     tags: dict[str, tuple[str, int, int]]
+ 
+@@ -68,7 +70,13 @@ def get_module_source(modname: str) -> tuple[_StrPath | None, str | None]:
+                 mod_path = mod_path_pyw
+             else:
+                 mod_path = mod_path.with_suffix('.py')
+-        elif mod_path.suffix not in {'.py', '.pyw'}:
++        elif mod_path.suffix not in {'.py', '.pyw', '.pyi'}:
++            # Extension suffixes can contain an ABI tag (e.g. .cpython-313.so).
++            for suffix in EXTENSION_SUFFIXES:
++                if str(mod_path).endswith(suffix):
++                    stub_path = _StrPath(str(mod_path)[: -len(suffix)] + '.pyi')
++                    if stub_path.is_file():
++                        return stub_path, None
+             msg = f'source is not a .py file: {mod_path!r}'
+             raise PycodeError(msg)
+ 
+@@ -152,6 +160,7 @@ def analyze(self) -> None:
+             self.annotations = parser.annotations
+             self.finals = parser.finals
+             self.overloads = parser.overloads
++            self.signatures = parser.signatures
+             self.tags = parser.definitions
+             self.tagorder = parser.deforders
+             self._analyzed = True
+diff --git a/sphinx/pycode/parser.py b/sphinx/pycode/parser.py
+index 34d30200f..65c5b440f 100644
+--- a/sphinx/pycode/parser.py
++++ b/sphinx/pycode/parser.py
+@@ -247,6 +247,7 @@ def __init__(self, buffers: list[str], encoding: str) -> None:
+         self.deforders: dict[str, int] = {}
+         self.finals: list[str] = []
+         self.overloads: dict[str, list[Signature]] = {}
++        self.signatures: dict[str, Signature] = {}
+         self.typing: str | None = None
+         self.typing_final: str | None = None
+         self.typing_overload: str | None = None
+@@ -473,6 +474,11 @@ def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+         if self.current_function is None:
+             # should be called before setting self.current_function
+             self.add_entry(node.name)
++            from sphinx.util.inspect import signature_from_ast
++
++            qualname = self.get_qualname_for(node.name)
++            if qualname:
++                self.signatures['.'.join(qualname)] = signature_from_ast(node)
+             if self.is_final(node.decorator_list):
+                 self.add_final_entry(node.name)
+             if self.is_overload(node.decorator_list):
+@@ -581,6 +587,7 @@ def __init__(self, code: str, encoding: str = 'utf-8') -> None:
+         self.definitions: dict[str, tuple[str, int, int]] = {}
+         self.finals: list[str] = []
+         self.overloads: dict[str, list[Signature]] = {}
++        self.signatures: dict[str, Signature] = {}
+ 
+     def parse(self) -> None:
+         """Parse the source code."""
+@@ -597,6 +604,7 @@ def parse_comments(self) -> None:
+         self.deforders = picker.deforders
+         self.finals = picker.finals
+         self.overloads = picker.overloads
++        self.signatures = picker.signatures
+ 
+     def parse_definition(self) -> None:
+         """Parse the location of definitions from the code."""
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. sphinx/ext/autodoc/__init__.py - ClassDocumenter::format_signature
+
+Example test (tests/test_extensions/test_ext_autodoc.py - test_format_signature):
+```python
+@pytest.mark.sphinx('html', testroot='root')
+def test_format_signature(app):
+    def process_signature(app, what, name, obj, options, args, retann):
+        processed_signatures.append((what, name))
+        if name == 'bar':
+            return '42', None
+        return None
+
+    def skip_member(app, what, name, obj, skip, options):
+        if name in {'__special1__', '__special2__'}:
+            return skip
+        if name.startswith('__'):
+            return True
+        if name == 'skipmeth':
+            return True
+        return None
+
+    app.connect('autodoc-process-signature', process_signature)
+    app.connect('autodoc-skip-member', skip_member)
+
+    directive = make_directive_bridge(app.env)
+
+    def formatsig(objtype, name, obj, args, retann):
+        inst = app.registry.documenters[objtype](directive, name)
+        inst.fullname = name
+        inst.doc_as_attr = False  # for class objtype
+        inst.parent = object  # dummy
+        inst.object = obj
+        inst.objpath = [name]
+        inst.args = args
+        inst.retann = retann
+        res = inst.format_signature()
+        print(res)
+        return res
+
+    # no signatures for modules
+    assert formatsig('module', 'test', None, None, None) == ''
+
+    # test for functions
+    def f(a, b, c=1, **d):
+        pass
+
+    def g(a='\n'):
+        pass
+
+    assert formatsig('function', 'f', f, None, None) == '(a, b, c=1, **d)'
+    assert formatsig('function', 'f', f, 'a, b, c, d', None) == '(a, b, c, d)'
+    assert formatsig('function', 'g', g, None, None) == r"(a='\n')"
+
+    # test for classes
+    class D:
+        pass
+
+    class E:
+        def __init__(self):
+            pass
+
+    # an empty init and no init are the same
+    for C in (D, E):
+        assert formatsig('class', 'D', C, None, None) == '()'
+    ...
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_extensions/test_ext_autodoc.py, line 190, in test_format_signature
+    assert formatsig('class', 'D', C, None, None) == '()'
+File tests/test_extensions/test_ext_autodoc.py, line 162, in formatsig
+    res = inst.format_signature()
+File sphinx/ext/autodoc/__init__.py, line 1897, in ClassDocumenter::format_signature
+```
+
+## 2. sphinx/ext/autodoc/__init__.py - FunctionDocumenter::format_signature
+
+Example test (tests/test_extensions/test_ext_autodoc.py - test_format_signature):
+```python
+@pytest.mark.sphinx('html', testroot='root')
+def test_format_signature(app):
+    def process_signature(app, what, name, obj, options, args, retann):
+        processed_signatures.append((what, name))
+        if name == 'bar':
+            return '42', None
+        return None
+
+    def skip_member(app, what, name, obj, skip, options):
+        if name in {'__special1__', '__special2__'}:
+            return skip
+        if name.startswith('__'):
+            return True
+        if name == 'skipmeth':
+            return True
+        return None
+
+    app.connect('autodoc-process-signature', process_signature)
+    app.connect('autodoc-skip-member', skip_member)
+
+    directive = make_directive_bridge(app.env)
+
+    def formatsig(objtype, name, obj, args, retann):
+        inst = app.registry.documenters[objtype](directive, name)
+        inst.fullname = name
+        inst.doc_as_attr = False  # for class objtype
+        inst.parent = object  # dummy
+        inst.object = obj
+        inst.objpath = [name]
+        inst.args = args
+        inst.retann = retann
+        res = inst.format_signature()
+        print(res)
+        return res
+
+    # no signatures for modules
+    assert formatsig('module', 'test', None, None, None) == ''
+
+    # test for functions
+    def f(a, b, c=1, **d):
+        pass
+
+    def g(a='\n'):
+        pass
+
+    assert formatsig('function', 'f', f, None, None) == '(a, b, c=1, **d)'
+    assert formatsig('function', 'f', f, 'a, b, c, d', None) == '(a, b, c, d)'
+    assert formatsig('function', 'g', g, None, None) == r"(a='\n')"
+
+    # test for classes
+    class D:
+        pass
+
+    class E:
+        def __init__(self):
+            pass
+
+    # an empty init and no init are the same
+    for C in (D, E):
+        assert formatsig('class', 'D', C, None, None) == '()'
+    ...
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_extensions/test_ext_autodoc.py, line 176, in test_format_signature
+    assert formatsig('function', 'f', f, None, None) == '(a, b, c=1, **d)'
+File tests/test_extensions/test_ext_autodoc.py, line 162, in formatsig
+    res = inst.format_signature()
+File sphinx/ext/autodoc/__init__.py, line 1574, in FunctionDocumenter::format_signature
+```
+
+## 3. sphinx/ext/autodoc/__init__.py - MethodDocumenter::format_signature
+
+Example test (tests/test_extensions/test_ext_autodoc.py - test_format_signature):
+```python
+@pytest.mark.sphinx('html', testroot='root')
+def test_format_signature(app):
+    def process_signature(app, what, name, obj, options, args, retann):
+        processed_signatures.append((what, name))
+        if name == 'bar':
+            return '42', None
+        return None
+
+    def skip_member(app, what, name, obj, skip, options):
+        if name in {'__special1__', '__special2__'}:
+            return skip
+        if name.startswith('__'):
+            return True
+        if name == 'skipmeth':
+            return True
+        return None
+
+    app.connect('autodoc-process-signature', process_signature)
+    app.connect('autodoc-skip-member', skip_member)
+
+    directive = make_directive_bridge(app.env)
+
+    def formatsig(objtype, name, obj, args, retann):
+        inst = app.registry.documenters[objtype](directive, name)
+        inst.fullname = name
+        inst.doc_as_attr = False  # for class objtype
+        inst.parent = object  # dummy
+        inst.object = obj
+        inst.objpath = [name]
+        inst.args = args
+        inst.retann = retann
+        res = inst.format_signature()
+        print(res)
+        return res
+
+    # no signatures for modules
+    assert formatsig('module', 'test', None, None, None) == ''
+
+    # test for functions
+    def f(a, b, c=1, **d):
+        pass
+
+    def g(a='\n'):
+        pass
+
+    assert formatsig('function', 'f', f, None, None) == '(a, b, c=1, **d)'
+    assert formatsig('function', 'f', f, 'a, b, c, d', None) == '(a, b, c, d)'
+    assert formatsig('function', 'g', g, None, None) == r"(a='\n')"
+
+    # test for classes
+    class D:
+        pass
+
+    class E:
+        def __init__(self):
+            pass
+
+    # an empty init and no init are the same
+    for C in (D, E):
+        assert formatsig('class', 'D', C, None, None) == '()'
+    ...
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_extensions/test_ext_autodoc.py, line 268, in test_format_signature
+    assert formatsig('method', 'H.foo', H.foo1, None, None) == '(b, *c)'
+File tests/test_extensions/test_ext_autodoc.py, line 162, in formatsig
+    res = inst.format_signature()
+File sphinx/ext/autodoc/__init__.py, line 2546, in MethodDocumenter::format_signature
+```
+
+## 4. sphinx/pycode/__init__.py - ModuleAnalyzer::get_module_source
+
+Example test (tests/test_pycode/test_pycode.py - test_ModuleAnalyzer_get_module_source):
+```python
+def test_ModuleAnalyzer_get_module_source():
+    assert ModuleAnalyzer.get_module_source('sphinx') == (
+        sphinx.__file__,
+        sphinx.__loader__.get_source('sphinx'),
+    )
+
+    # failed to obtain source information from builtin modules
+    with pytest.raises(PycodeError):
+        ModuleAnalyzer.get_module_source('builtins')
+    with pytest.raises(PycodeError):
+        ModuleAnalyzer.get_module_source('itertools')
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_pycode/test_pycode.py, line 18, in test_ModuleAnalyzer_get_module_source
+    assert ModuleAnalyzer.get_module_source('sphinx') == (
+File sphinx/pycode/__init__.py, line 32, in ModuleAnalyzer::get_module_source
+```
+
+## 5. sphinx/pycode/parser.py - Parser::__init__
+
+Example test (tests/test_pycode/test_pycode_parser.py - test_comment_picker_basic):
+```python
+def test_comment_picker_basic():
+    source = (
+        'a = 1 + 1      #: assignment\n'
+        'b = 1 +\\\n 1  #: assignment including a CR\n'
+        'c = (1 +\n 1)  #: tuple  \n'
+        'd = {1, \n 1}  #:     set\n'
+        'e = [1, \n 1]  #: list #: additional comment\n'
+        'f = "abc"\n'
+        '#: string; comment on next line (ignored)\n'
+        'g = 1.0\n'
+        '"""float; string on next line"""\n'
+    )
+    parser = Parser(source)
+    parser.parse()
+    assert parser.comments == {
+        ('', 'a'): 'assignment',
+        ('', 'b'): 'assignment including a CR',
+        ('', 'c'): 'tuple  ',
+        ('', 'd'): '    set',
+        ('', 'e'): 'list #: additional comment',
+        ('', 'g'): 'float; string on next line',
+    }
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_pycode/test_pycode_parser.py, line 21, in test_comment_picker_basic
+    parser = Parser(source)
+File sphinx/pycode/parser.py, line 581, in Parser::__init__
+```
+
+## 6. sphinx/pycode/__init__.py - ModuleAnalyzer::find_attr_docs
+
+Example test (tests/test_pycode/test_pycode.py - test_ModuleAnalyzer_for_module):
+```python
+def test_ModuleAnalyzer_for_module(rootdir):
+    analyzer = ModuleAnalyzer.for_module('sphinx')
+    assert analyzer.modname == 'sphinx'
+    assert analyzer.srcname == str(SPHINX_MODULE_PATH)
+
+    saved_path = sys.path.copy()
+    sys.path.insert(0, str(rootdir / 'test-pycode'))
+    try:
+        analyzer = ModuleAnalyzer.for_module('cp_1251_coded')
+        docs = analyzer.find_attr_docs()
+        assert docs == {('', 'X'): ['It MUST look like X="\u0425"', '']}
+    finally:
+        sys.path[:] = saved_path
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_pycode/test_pycode.py, line 51, in test_ModuleAnalyzer_for_module
+    docs = analyzer.find_attr_docs()
+File sphinx/pycode/__init__.py, line 173, in ModuleAnalyzer::find_attr_docs
+    self.analyze()
+File sphinx/pycode/__init__.py, line 144, in ModuleAnalyzer::analyze
+```
+
+## 7. sphinx/pycode/parser.py - Parser::parse
+
+Example test (tests/test_pycode/test_pycode_parser.py - test_comment_picker_basic):
+```python
+def test_comment_picker_basic():
+    source = (
+        'a = 1 + 1      #: assignment\n'
+        'b = 1 +\\\n 1  #: assignment including a CR\n'
+        'c = (1 +\n 1)  #: tuple  \n'
+        'd = {1, \n 1}  #:     set\n'
+        'e = [1, \n 1]  #: list #: additional comment\n'
+        'f = "abc"\n'
+        '#: string; comment on next line (ignored)\n'
+        'g = 1.0\n'
+        '"""float; string on next line"""\n'
+    )
+    parser = Parser(source)
+    parser.parse()
+    assert parser.comments == {
+        ('', 'a'): 'assignment',
+        ('', 'b'): 'assignment including a CR',
+        ('', 'c'): 'tuple  ',
+        ('', 'd'): '    set',
+        ('', 'e'): 'list #: additional comment',
+        ('', 'g'): 'float; string on next line',
+    }
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_pycode/test_pycode_parser.py, line 22, in test_comment_picker_basic
+    parser.parse()
+File sphinx/pycode/parser.py, line 594, in Parser::parse
+    self.parse_comments()
+File sphinx/pycode/parser.py, line 597, in Parser::parse_comments
+```
+
+## 8. sphinx/ext/autodoc/__init__.py - Documenter::generate
+
+Example test (tests/test_extensions/test_ext_autodoc.py - test_autodoc_decorator):
+```python
+@pytest.mark.sphinx('html', testroot='ext-autodoc')
+def test_autodoc_decorator(app):
+    actual = do_autodoc(app, 'decorator', 'target.decorator.deco1')
+    assert list(actual) == [
+        '',
+        '.. py:decorator:: deco1',
+        '   :module: target.decorator',
+        '',
+        '   docstring for deco1',
+        '',
+    ]
+
+    actual = do_autodoc(app, 'decorator', 'target.decorator.deco2')
+    assert list(actual) == [
+        '',
+        '.. py:decorator:: deco2(condition, message)',
+        '   :module: target.decorator',
+        '',
+        '   docstring for deco2',
+        '',
+    ]
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/test_extensions/test_ext_autodoc.py, line 494, in test_autodoc_decorator
+    actual = do_autodoc(app, 'decorator', 'target.decorator.deco1')
+File tests/test_extensions/autodoc_util.py, line 33, in do_autodoc
+    documenter.generate()
+File sphinx/ext/autodoc/__init__.py, line 1009, in Documenter::generate
+    if not self.import_object():
+File sphinx/ext/autodoc/__init__.py, line 485, in Documenter::import_object
+    ret = import_object(
+File sphinx/ext/autodoc/importer.py, line 240, in import_object
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_extensions/test_ext_autodoc.py, line 478, in test_py_module
+    actual = do_autodoc(app, 'method', 'Class.meth')
+File tests/test_extensions/autodoc_util.py, line 33, in do_autodoc
+    documenter.generate()
+File sphinx/ext/autodoc/__init__.py, line 1085, in Documenter::generate
+    self._generate(more_content, real_modname, check_module, all_members)
+File sphinx/ext/autodoc/__init__.py, line 1151, in Documenter::_generate
+    sig = self.format_signature()
+File sphinx/ext/autodoc/__init__.py, line 2546, in MethodDocumenter::format_signature
+```
+
+## 9. sphinx/ext/autosummary/__init__.py - import_by_name
+
+Example test (tests/test_extensions/test_ext_autosummary.py - test_import_by_name):
+```python
+def test_import_by_name():
+    import sphinx
+    import sphinx.ext.autosummary
+
+    prefixed_name, obj, parent, modname = import_by_name('sphinx')
+    assert prefixed_name == 'sphinx'
+    assert obj is sphinx
+    assert parent is None
+    assert modname == 'sphinx'
+
+    prefixed_name, obj, parent, modname = import_by_name(
+        'sphinx.ext.autosummary.__name__'
+    )
+    assert prefixed_name == 'sphinx.ext.autosummary.__name__'
+    assert obj is sphinx.ext.autosummary.__name__
+    assert parent is sphinx.ext.autosummary
+    assert modname == 'sphinx.ext.autosummary'
+
+    prefixed_name, obj, parent, modname = import_by_name(
+        'sphinx.ext.autosummary.Autosummary.get_items'
+    )
+    assert prefixed_name == 'sphinx.ext.autosummary.Autosummary.get_items'
+    assert obj == sphinx.ext.autosummary.Autosummary.get_items
+    assert parent is sphinx.ext.autosummary.Autosummary
+    assert modname == 'sphinx.ext.autosummary'
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/test_extensions/test_ext_autosummary.py, line 773, in test_import_by_name
+    prefixed_name, obj, parent, modname = import_by_name('sphinx')
+File sphinx/ext/autosummary/__init__.py, line 709, in import_by_name
+    obj, parent, modname = _import_by_name(
+File sphinx/ext/autosummary/__init__.py, line 748, in _import_by_name
+    import_module(modname)
+File sphinx/ext/autodoc/importer.py, line 158, in import_module
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("sphinx.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/test_extensions/test_difftest.py (so the repository's conftest files apply), runs it with `pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

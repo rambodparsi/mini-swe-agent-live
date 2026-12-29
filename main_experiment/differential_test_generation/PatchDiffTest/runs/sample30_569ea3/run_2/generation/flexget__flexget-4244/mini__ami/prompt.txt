@@ -1,0 +1,298 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. flexget/utils/qualities.py - Quality::__init__ (reaches flexget/utils/qualities.py - QualityComponent::matches)
+2. flexget/task.py - wrapper (reaches flexget/components/series/next_series_episodes.py - NextSeriesEpisodes::on_task_input)
+3. flexget/utils/qualities.py - Quality::__eq__ (reaches flexget/utils/qualities.py - QualityComponent::matches)
+4. flexget/components/parsing/parsers/parser_guessit.py - ParserGuessit::parse_movie (reaches flexget/utils/qualities.py - QualityComponent::matches)
+</functions_to_test>
+
+<patch_1>
+diff --git a/flexget/utils/qualities.py b/flexget/utils/qualities.py
+index 9decf0db6..3ea1641e9 100644
+--- a/flexget/utils/qualities.py
++++ b/flexget/utils/qualities.py
+@@ -50,11 +50,11 @@ class QualityComponent:
+         :param string text: data te be tested against
+         :returns: tuple (matches, remaining text without quality data)
+         """
+-        match = self.regexp.search(text)
+-        if not match:
++        # Remove every occurrence so repeated quality markers cannot be mistaken
++        # for episode numbers by parsers using the remaining text.
++        text, count = self.regexp.subn('', text)
++        if not count:
+             return False, ""
+-        # remove matching part from the text
+-        text = text[: match.start()] + text[match.end() :]
+         return True, text
+ 
+     def __hash__(self) -> int:
+</patch_1>
+
+<patch_2>
+diff --git a/flexget/components/series/next_series_episodes.py b/flexget/components/series/next_series_episodes.py
+index 1afefed08..ec625d150 100644
+--- a/flexget/components/series/next_series_episodes.py
++++ b/flexget/components/series/next_series_episodes.py
+@@ -28,6 +28,7 @@ class NextSeriesEpisodes:
+                 'properties': {
+                     'from_start': {'type': 'boolean', 'default': False},
+                     'backfill': {'type': 'boolean', 'default': False},
++                    'backfill_limit': {'type': 'integer', 'minimum': 0},
+                     'only_same_season': {'type': 'boolean', 'default': False},
+                 },
+                 'additionalProperties': False,
+@@ -190,6 +191,9 @@ class NextSeriesEpisodes:
+                             for ep in downloaded_this_season:
+                                 with contextlib.suppress(ValueError):
+                                     eps_to_get.remove(ep.number)
++                            backfill_limit = config.get('backfill_limit')
++                            if backfill_limit is not None:
++                                eps_to_get = eps_to_get[:backfill_limit]
+                             entries.extend(
+                                 self.search_entry(series, season, x, task, rerun=False)
+                                 for x in eps_to_get
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. flexget/utils/qualities.py - Quality::__init__
+
+Example test (flexget/tests/test_assume_quality.py - TestAssumeQuality::test_matching):
+```python
+    def test_matching(self, execute_task):
+        task = execute_task('test_matching')
+        entry = task.find_entry('entries', title='Testfile.HDTV')
+        assert entry.get('quality') == qualities.Quality('720p HDTV')
+```
+
+Call trace with Patch 1 applied:
+```
+File flexget/tests/test_assume_quality.py, line 92, in TestAssumeQuality::test_matching
+    assert entry.get('quality') == qualities.Quality('720p HDTV')
+File flexget/utils/qualities.py, line 208, in Quality::__init__
+    self.parse(text)
+File flexget/utils/qualities.py, line 223, in Quality::parse
+    self.resolution = self._find_best(_resolutions, _UNKNOWNS['resolution'], False)
+File flexget/utils/qualities.py, line 245, in Quality::_find_best
+    match = item.matches(search_in)
+File flexget/utils/qualities.py, line 47, in QualityComponent::matches
+```
+
+## 2. flexget/task.py - wrapper
+
+Example test (flexget/tests/test_next_series_episodes.py - TestNextSeriesEpisodes::test_next_series_episodes_backfill):
+```python
+    def test_next_series_episodes_backfill(self, execute_task):
+        self.inject_series(execute_task, 'Test Series 1 S02E01')
+        task = execute_task('test_next_series_episodes_backfill')
+        assert task.find_entry(title='Test Series 1 S01E01')
+        assert task.find_entry(title='Test Series 1 S02E02')
+        task = execute_task('test_next_series_episodes_backfill')
+        assert task.find_entry(title='Test Series 1 S01E02')
+        assert task.find_entry(title='Test Series 1 S02E03')
+        self.inject_series(execute_task, 'Test Series 1 S02E08')
+        task = execute_task('test_next_series_episodes_backfill')
+        assert task.find_entry(title='Test Series 1 S01E03')
+        assert task.find_entry(title='Test Series 1 S02E04')
+        assert task.find_entry(title='Test Series 1 S02E05')
+        assert task.find_entry(title='Test Series 1 S02E06')
+        assert task.find_entry(title='Test Series 1 S02E07')
+```
+
+Call trace with Patch 1 applied:
+```
+File flexget/tests/test_qualities.py, line 219, in TestFilterQuality::test_quality_string
+    task = execute_task('quality_str')
+File flexget/tests/conftest.py, line 98, in execute
+    task.execute()
+File flexget/task.py, line 88, in wrapper
+    return func(self, *args, **kw)
+File flexget/task.py, line 695, in Task::execute
+    self._execute()
+File flexget/task.py, line 666, in Task::_execute
+    self.__run_task_phase(phase)
+File flexget/task.py, line 499, in Task::__run_task_phase
+    response = self.__run_plugin(plugin, phase, args)
+File flexget/task.py, line 531, in Task::__run_plugin
+    result = method(*args, **kwargs)
+File flexget/event.py, line 19, in Event::__call__
+    return self.func(*args, **kwargs)
+File flexget/plugins/metainfo/quality.py, line 31, in MetainfoQuality::on_task_metainfo
+    entry['quality'] = qualities.Quality(entry.get('quality', eval_lazy=False))
+File flexget/utils/qualities.py, line 208, in Quality::__init__
+    self.parse(text)
+File flexget/utils/qualities.py, line 223, in Quality::parse
+    self.resolution = self._find_best(_resolutions, _UNKNOWNS['resolution'], False)
+File flexget/utils/qualities.py, line 245, in Quality::_find_best
+    match = item.matches(search_in)
+File flexget/utils/qualities.py, line 47, in QualityComponent::matches
+```
+
+Call trace with Patch 2 applied:
+```
+File flexget/tests/test_next_series_episodes.py, line 136, in TestNextSeriesEpisodes::test_next_series_episodes_backfill
+    task = execute_task('test_next_series_episodes_backfill')
+File flexget/tests/conftest.py, line 98, in execute
+    task.execute()
+File flexget/task.py, line 88, in wrapper
+    return func(self, *args, **kw)
+File flexget/task.py, line 695, in Task::execute
+    self._execute()
+File flexget/task.py, line 666, in Task::_execute
+    self.__run_task_phase(phase)
+File flexget/task.py, line 499, in Task::__run_task_phase
+    response = self.__run_plugin(plugin, phase, args)
+File flexget/task.py, line 531, in Task::__run_plugin
+    result = method(*args, **kwargs)
+File flexget/event.py, line 19, in Event::__call__
+    return self.func(*args, **kwargs)
+File flexget/components/series/next_series_episodes.py, line 86, in NextSeriesEpisodes::on_task_input
+```
+
+## 3. flexget/utils/qualities.py - Quality::__eq__
+
+Example test (flexget/tests/test_entry_list.py - TestEntryListQuality::test_quality_in_entry_list):
+```python
+    def test_quality_in_entry_list(self, execute_task):
+        execute_task('verify_quality_1')
+        task = execute_task('verify_quality_2')
+        entry = task.find_entry(title='foo.bar.720p.hdtv-Flexget')
+        assert entry['quality'] == '720p hdtv'
+```
+
+Call trace with Patch 1 applied:
+```
+File flexget/tests/test_entry_list.py, line 88, in TestEntryListQuality::test_quality_in_entry_list
+    assert entry['quality'] == '720p hdtv'
+File flexget/utils/qualities.py, line 300, in Quality::__eq__
+    other = Quality(other)
+File flexget/utils/qualities.py, line 208, in Quality::__init__
+    self.parse(text)
+File flexget/utils/qualities.py, line 223, in Quality::parse
+    self.resolution = self._find_best(_resolutions, _UNKNOWNS['resolution'], False)
+File flexget/utils/qualities.py, line 245, in Quality::_find_best
+    match = item.matches(search_in)
+File flexget/utils/qualities.py, line 47, in QualityComponent::matches
+```
+
+## 4. flexget/components/parsing/parsers/parser_guessit.py - ParserGuessit::parse_movie
+
+Example test (flexget/tests/test_movieparser.py - TestParser::test_parsing):
+```python
+    def test_parsing(self, parse):
+        movie = parse('The.Matrix.1999.1080p.HDDVD.x264-FlexGet')
+        assert movie.name == 'The Matrix', f'failed to parse {movie.data} (got {movie.name})'
+        assert movie.year == 1999, f'failed to parse year from {movie.data}'
+
+        movie = parse('WALL-E 720p BluRay x264-FlexGet')
+        assert movie.name == 'WALL-E', f'failed to parse {movie.data}'
+        assert movie.quality.name == '720p bluray h264', (
+            f'failed to parse quality from {movie.data}'
+        )
+
+        movie = parse('The.Pianist.2002.HDDVD.1080p.DTS.x264-FlexGet')
+        assert movie.name == 'The Pianist', f'failed to parse {movie.data}'
+        assert movie.year == 2002, f'failed to parse year from {movie.data}'
+        assert movie.quality.name == '1080p h264 dts', f'failed to parse quality from {movie.data}'
+
+        movie = parse("Howl's_Moving_Castle_(2004)_[720p,HDTV,x264,DTS]-FlexGet")
+        assert movie.name == "Howl's Moving Castle", f'failed to parse {movie.data}'
+        assert movie.year == 2004, f'failed to parse year from {movie.data}'
+        assert movie.quality.name == '720p hdtv h264 dts', (
+            f'failed to parse quality from {movie.data}'
+        )
+
+        movie = parse('Coraline.3D.1080p.BluRay.x264-FlexGet')
+        assert movie.name == 'Coraline', f'failed to parse {movie.data}'
+        assert movie.quality.name == '1080p bluray h264', (
+            f'failed to parse quality from {movie.data}'
+        )
+
+        movie = parse('Slumdog.Millionaire.DVDRip.XviD-FlexGet')
+        assert movie.name == 'Slumdog Millionaire', f'failed to parse {movie.data}'
+        assert movie.quality.name == 'dvdrip xvid', f'failed to parse quality from {movie.data}'
+
+        movie = parse('TRON.Legacy.3D.2010.1080p.BluRay.Half.Over-Under.DTS.x264-FlexGet')
+        assert movie.name == 'TRON Legacy', f'failed to parse {movie.data}'
+
+        movie = parse('[SomeThing]Up.2009.720p.x264-FlexGet')
+        assert movie.name == 'Up', f'failed to parse {movie.data} (got {movie.name})'
+        assert movie.year == 2009, f'failed to parse year from {movie.data}'
+
+        movie = parse('[720p] A.Movie.Title.2013.otherstuff.x264')
+        assert movie.name == 'A Movie Title', f'failed to parse {movie.data} (got {movie.name})'
+        assert movie.year == 2013, f'failed to parse year from {movie.data}'
+        assert movie.quality.name == '720p h264'
+```
+
+Call trace with Patch 1 applied:
+```
+File flexget/tests/test_movieparser.py, line 20, in TestParser::test_parsing
+    movie = parse('The.Matrix.1999.1080p.HDDVD.x264-FlexGet')
+File flexget/tests/test_movieparser.py, line 15, in TestParser::parse
+    return p.parse_movie(data, name=name, **kwargs)
+File flexget/components/parsing/parsers/parser_guessit.py, line 193, in ParserGuessit::parse_movie
+    quality=self._quality(guess_result),
+File flexget/components/parsing/parsers/parser_guessit.py, line 178, in ParserGuessit::_quality
+    return qualities.Quality(' '.join(flattened_qualities))
+File flexget/utils/qualities.py, line 208, in Quality::__init__
+    self.parse(text)
+File flexget/utils/qualities.py, line 223, in Quality::parse
+    self.resolution = self._find_best(_resolutions, _UNKNOWNS['resolution'], False)
+File flexget/utils/qualities.py, line 245, in Quality::_find_best
+    match = item.matches(search_in)
+File flexget/utils/qualities.py, line 47, in QualityComponent::matches
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("build_locked_extras.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as flexget/tests/test_difftest.py (so the repository's conftest files apply), runs it with `pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

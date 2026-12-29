@@ -1,0 +1,126 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. llama_deploy/cli/run.py - run
+</functions_to_test>
+
+<patch_1>
+diff --git a/llama_deploy/cli/run.py b/llama_deploy/cli/run.py
+index f0cc791..65e7180 100644
+--- a/llama_deploy/cli/run.py
++++ b/llama_deploy/cli/run.py
+@@ -36,7 +36,8 @@ def run(
+         payload["agent_id"] = service
+ 
+     try:
+-        result = client.sync.apiserver.deployments.tasks.run(TaskDefinition(**payload))
++        d = client.sync.apiserver.deployments.get(deployment)
++        result = d.tasks.run(TaskDefinition(**payload))
+     except Exception as e:
+         raise click.ClickException(str(e))
+</patch_1>
+
+<patch_2>
+diff --git a/llama_deploy/cli/run.py b/llama_deploy/cli/run.py
+index f0cc791..421f598 100644
+--- a/llama_deploy/cli/run.py
++++ b/llama_deploy/cli/run.py
+@@ -36,7 +36,8 @@ def run(
+         payload["agent_id"] = service
+ 
+     try:
+-        result = client.sync.apiserver.deployments.tasks.run(TaskDefinition(**payload))
++        deployment_model = client.sync.apiserver.deployments.get(deployment)
++        result = deployment_model.tasks.run(TaskDefinition(**payload))
+     except Exception as e:
+         raise click.ClickException(str(e))
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. llama_deploy/cli/run.py - run
+
+Example test (tests/cli/test_run.py - test_run):
+```python
+def test_run(runner: CliRunner) -> None:
+    mocked_result = mock.MagicMock(id="test_deployment")
+    with mock.patch("llama_deploy.cli.run.Client") as mocked_client:
+        mocked_client.return_value.sync.apiserver.deployments.tasks.run.return_value = (
+            mocked_result
+        )
+
+        result = runner.invoke(
+            llamactl,
+            ["run", "-d", "deployment_name", "-s", "service_name"],
+        )
+
+        mocked_client.assert_called_with(
+            api_server_url="http://localhost:4501", disable_ssl=False, timeout=120.0
+        )
+
+        args = mocked_client.return_value.sync.apiserver.deployments.tasks.run.call_args
+        actual = args[0][0]
+        expected = TaskDefinition(agent_id="service_name", input="{}")
+        assert expected.input == actual.input
+        assert expected.agent_id == actual.agent_id
+        assert actual.session_id is None
+        assert result.exit_code == 0
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File tests/cli/test_run.py, line 17, in test_run
+    result = runner.invoke(
+File llama_deploy/cli/run.py, line 9, in run
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("e2e_tests.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/cli/test_difftest.py (so the repository's conftest files apply), runs it with `poetry run pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

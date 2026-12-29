@@ -1,0 +1,183 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. src/instructlab/clickext.py - wrapper (reaches src/instructlab/model/serve_backend.py - serve_backend)
+</functions_to_test>
+
+<patch_1>
+diff --git a/src/instructlab/model/backends/vllm.py b/src/instructlab/model/backends/vllm.py
+index 376f6d98..3f85c8be 100644
+--- a/src/instructlab/model/backends/vllm.py
++++ b/src/instructlab/model/backends/vllm.py
+@@ -62,6 +62,22 @@ class Server(BackendServer):
+         self.background = background
+         self.vllm_args: list[str]
+         self.vllm_args = list(vllm_args) if vllm_args is not None else []
++        _, tensor_parallel_size = get_argument("--tensor-parallel-size", self.vllm_args)
++        if tensor_parallel_size is not None:
++            # Third Party
++            import torch
++
++            # CUDA device enumeration also covers ROCm, but not other supported
++            # backends such as CPU or Gaudi. Leave their validation to vLLM.
++            if torch.cuda.is_available():
++                available_gpus = torch.cuda.device_count()
++                if int(tensor_parallel_size) > available_gpus:
++                    raise ValueError(
++                        f"--tensor-parallel-size ({tensor_parallel_size}) exceeds the "
++                        f"number of available GPUs ({available_gpus}). "
++                        "Reduce --tensor-parallel-size in the vllm_args configuration "
++                        "or use --gpus to set it to the number of available GPUs."
++                    )
+         self.process: subprocess.Popen | None = None
+         self.max_startup_attempts = max_startup_attempts
+</patch_1>
+
+<patch_2>
+diff --git a/src/instructlab/model/evaluate.py b/src/instructlab/model/evaluate.py
+index b5c3fc71..4f88eb67 100644
+--- a/src/instructlab/model/evaluate.py
++++ b/src/instructlab/model/evaluate.py
+@@ -768,7 +768,7 @@ def launch_server(
+         from instructlab.model.backends.vllm import contains_argument
+ 
+         gpus, effective_gpus = get_gpus(eval_serve, gpus)
+-        if gpus:
++        if gpus is not None:
+             tps_prefix = "--tensor-parallel-size"
+             if contains_argument(tps_prefix, eval_serve.vllm.vllm_args):
+                 logger.warning(
+diff --git a/src/instructlab/model/serve_backend.py b/src/instructlab/model/serve_backend.py
+index f9a1eaf1..023f2450 100644
+--- a/src/instructlab/model/serve_backend.py
++++ b/src/instructlab/model/serve_backend.py
+@@ -85,7 +85,7 @@ def serve_backend(
+         warn_for_unsupported_backend_param(ctx)
+ 
+         ctx.obj.config.serve.vllm.vllm_args = ctx.obj.config.serve.vllm.vllm_args or []
+-        if gpus:
++        if gpus is not None:
+             if contains_argument(
+                 "--tensor-parallel-size", ctx.obj.config.serve.vllm.vllm_args
+             ):
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. src/instructlab/clickext.py - wrapper
+
+Example test (tests/test_backends.py - test_ilab_vllm_args):
+```python
+@mock.patch("instructlab.model.backends.vllm.Server")
+@mock.patch("instructlab.model.backends.backends.get", return_value=backends.VLLM)
+def test_ilab_vllm_args(
+    m_backends_get: mock.Mock,
+    m_server: mock.Mock,
+    tmp_path: pathlib.Path,
+    cli_runner: CliRunner,
+):
+    cmd = [
+        "--config",
+        "DEFAULT",
+        "model",
+        "serve",
+        "--model-path",
+        str(tmp_path),
+        "--backend",
+        backends.VLLM,
+        "--",
+        "--enable_lora",
+    ]
+    result = cli_runner.invoke(lab.ilab, cmd)
+    assert result.exit_code == 0, result.stdout
+    m_backends_get.assert_called_once_with(tmp_path, backends.VLLM)
+    m_server.assert_called_once_with(
+        api_base="http://127.0.0.1:8000/v1",
+        chat_template=None,
+        model_family=None,
+        model_path=tmp_path,
+        vllm_args=["--enable_lora"],
+        host="127.0.0.1",
+        port=8000,
+        log_file=None,
+    )
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/test_lab_serve.py, line 55, in test_chat_auto
+    args = vllm_setup_test_with_sleep_raise(
+File tests/test_lab_serve.py, line 51, in vllm_setup_test_with_sleep_raise
+    return common.vllm_setup_test(runner, args)
+File tests/common.py, line 53, in vllm_setup_test
+    result = runner.invoke(lab.ilab, args)
+File src/instructlab/clickext.py, line 356, in wrapper
+    return f(*args, **kwargs)
+File src/instructlab/cli/model/serve.py, line 130, in serve
+    serve_backend(
+File src/instructlab/model/serve_backend.py, line 103, in serve_backend
+    backend_instance = vllm.Server(
+File src/instructlab/model/backends/vllm.py, line 45, in Server::__init__
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_backends.py, line 215, in test_ilab_vllm_args
+    result = cli_runner.invoke(lab.ilab, cmd)
+File src/instructlab/clickext.py, line 356, in wrapper
+    return f(*args, **kwargs)
+File src/instructlab/cli/model/serve.py, line 130, in serve
+    serve_backend(
+File src/instructlab/model/serve_backend.py, line 26, in serve_backend
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("instructlab.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/test_difftest.py (so the repository's conftest files apply), runs it with `pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

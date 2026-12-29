@@ -1,0 +1,476 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. src/pdm/project/core.py - Project::iter_groups
+2. src/pdm/project/core.py - Project::use_pyproject_dependencies
+3. src/pdm/cli/filters.py - GroupSelection::__iter__ (reaches src/pdm/cli/filters.py - GroupSelection::_translated_groups)
+4. src/pdm/pytest.py - caller (reaches src/pdm/cli/commands/add.py - Command::do_add)
+5. src/pdm/cli/actions.py - do_lock (reaches src/pdm/project/core.py - Project::iter_groups)
+6. src/pdm/project/core.py - Project::add_dependencies (reaches src/pdm/project/core.py - Project::use_pyproject_dependencies)
+7. src/pdm/resolver/resolvelib.py - RLResolver::resolve (reaches src/pdm/project/core.py - Project::iter_groups)
+8. .venv/lib/python3.8/site-packages/_pytest/fixtures.py - getfixturevalue (reaches src/pdm/project/core.py - Project::use_pyproject_dependencies)
+</functions_to_test>
+
+<patch_1>
+diff --git a/src/pdm/cli/filters.py b/src/pdm/cli/filters.py
+index b8e6f217..27c702f7 100644
+--- a/src/pdm/cli/filters.py
++++ b/src/pdm/cli/filters.py
+@@ -5,6 +5,7 @@ from functools import cached_property
+ from typing import TYPE_CHECKING
+ 
+ from pdm.exceptions import PdmUsageError
++from pdm.utils import normalize_name
+ 
+ if TYPE_CHECKING:
+     from typing import Iterator, Sequence
+@@ -80,7 +81,10 @@ class GroupSelection:
+         project = self.project
+         optional_groups = set(project.pyproject.metadata.get("optional-dependencies", {}))
+         dev_groups = set(project.pyproject.dev_dependencies)
+-        groups_set = set(groups)
++        project_groups = set(project.iter_groups())
++        # Compare normalized names while retaining the keys used by the project.
++        group_names = {normalize_name(group): group for group in project_groups}
++        groups_set = {group_names.get(normalize_name(group), group) for group in groups}
+         if groups_set & dev_groups:
+             if not dev:
+                 raise PdmUsageError("--prod is not allowed with dev groups and should be left")
+@@ -91,9 +95,9 @@ class GroupSelection:
+             groups_set.update(optional_groups)
+         if default:
+             groups_set.add("default")
+-        groups_set -= set(self.excluded_groups)
++        groups_set -= {group_names.get(normalize_name(group), group) for group in self.excluded_groups}
+ 
+-        invalid_groups = groups_set - set(project.iter_groups())
++        invalid_groups = groups_set - project_groups
+         if invalid_groups:
+             project.core.ui.echo(
+                 "[d]Ignoring non-existing groups: [success]" f"{', '.join(invalid_groups)}[/]",
+</patch_1>
+
+<patch_2>
+diff --git a/src/pdm/cli/commands/add.py b/src/pdm/cli/commands/add.py
+index cef31b9c35..b90d7c168c 100644
+--- a/src/pdm/cli/commands/add.py
++++ b/src/pdm/cli/commands/add.py
+@@ -122,7 +122,7 @@ def do_add(
+             if project.enable_write_lockfile:
+                 project.core.ui.info(f"Adding group [success]{group}[/] to lockfile")
+             lock_groups.append(group)
+-        if group == "default" or not selection.dev and group not in project.pyproject.dev_dependencies:
++        if group == "default" or not selection.dev and normalize_name(group) not in project.pyproject.dev_dependencies:
+             if editables:
+                 raise PdmUsageError("Cannot add editables to the default or optional dependency group")
+         for r in [parse_requirement(line, True) for line in editables] + [parse_requirement(line) for line in packages]:
+diff --git a/src/pdm/cli/filters.py b/src/pdm/cli/filters.py
+index b8e6f217bf..d90c78ba32 100644
+--- a/src/pdm/cli/filters.py
++++ b/src/pdm/cli/filters.py
+@@ -5,6 +5,7 @@
+ from typing import TYPE_CHECKING
+ 
+ from pdm.exceptions import PdmUsageError
++from pdm.utils import normalize_name
+ 
+ if TYPE_CHECKING:
+     from typing import Iterator, Sequence
+@@ -78,9 +79,9 @@ def _translated_groups(self) -> list[str]:
+         if dev is None:  # --prod is not set, include dev-dependencies
+             dev = True
+         project = self.project
+-        optional_groups = set(project.pyproject.metadata.get("optional-dependencies", {}))
++        optional_groups = {normalize_name(g) for g in project.pyproject.metadata.get("optional-dependencies", {})}
+         dev_groups = set(project.pyproject.dev_dependencies)
+-        groups_set = set(groups)
++        groups_set = {normalize_name(g) if g != ":all" else g for g in groups}
+         if groups_set & dev_groups:
+             if not dev:
+                 raise PdmUsageError("--prod is not allowed with dev groups and should be left")
+@@ -91,9 +92,9 @@ def _translated_groups(self) -> list[str]:
+             groups_set.update(optional_groups)
+         if default:
+             groups_set.add("default")
+-        groups_set -= set(self.excluded_groups)
++        groups_set -= {normalize_name(g) for g in self.excluded_groups}
+ 
+-        invalid_groups = groups_set - set(project.iter_groups())
++        invalid_groups = groups_set - {normalize_name(g) for g in project.iter_groups()}
+         if invalid_groups:
+             project.core.ui.echo(
+                 "[d]Ignoring non-existing groups: [success]" f"{', '.join(invalid_groups)}[/]",
+diff --git a/src/pdm/project/core.py b/src/pdm/project/core.py
+index 870d82e4e3..97596dc08e 100644
+--- a/src/pdm/project/core.py
++++ b/src/pdm/project/core.py
+@@ -442,7 +442,8 @@ def iter_groups(self) -> Iterable[str]:
+         groups = {"default"}
+         if self.pyproject.metadata.get("optional-dependencies"):
+             groups.update(self.pyproject.metadata["optional-dependencies"].keys())
+-        groups.update(self.pyproject.dev_dependencies.keys())
++        groups.update(self.pyproject._data.get("dependency-groups", {}).keys())
++        groups.update(self.pyproject.settings.get("dev-dependencies", {}).keys())
+         return groups
+ 
+     @property
+@@ -662,6 +663,8 @@ def update_dev_dependencies(deps: list[str]) -> None:
+         metadata, settings = self.pyproject.metadata, self.pyproject.settings
+         if group == "default":
+             return metadata.get("dependencies", tomlkit.array()), lambda x: metadata.__setitem__("dependencies", x)
++        dev_dependencies = self.pyproject._data.get("dependency-groups", {})
++        dev_dependencies.update(self.pyproject.settings.get("dev-dependencies", {}))
+         deps_setter = [
+             (
+                 metadata.get("optional-dependencies", {}),
+@@ -669,11 +672,15 @@ def update_dev_dependencies(deps: list[str]) -> None:
+                 if x
+                 else metadata.setdefault("optional-dependencies", {}).pop(group, None),
+             ),
+-            (self.pyproject.dev_dependencies, update_dev_dependencies),
++            (dev_dependencies, update_dev_dependencies),
+         ]
++        normalized_group = normalize_name(group)
+         for deps, setter in deps_setter:
++            normalized_groups = {normalize_name(g) for g in deps}
+             if group in deps:
+                 return make_array(deps[group], True), setter
++            if normalized_group in normalized_groups:
++                raise PdmUsageError(f"Group {group} already exists in another non-normalized form")
+         # If not found, return an empty list and a setter to add the group
+         return tomlkit.array(), deps_setter[int(dev)][1]
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. src/pdm/project/core.py - Project::iter_groups
+
+Example test (tests/test_project.py - test_select_dependencies):
+```python
+def test_select_dependencies(project):
+    project.pyproject.metadata["dependencies"] = ["requests"]
+    project.pyproject.metadata["optional-dependencies"] = {
+        "security": ["cryptography"],
+        "venv": ["virtualenv"],
+    }
+    project.pyproject.dependency_groups.update(
+        {
+            "test": ["pytest"],
+            "doc": ["mkdocs"],
+            "all": [{"include-group": "test"}, {"include-group": "doc"}],
+        }
+    )
+    assert sorted([r.key for r in project.get_dependencies()]) == ["requests"]
+    assert sorted([r.key for r in project.get_dependencies("security")]) == ["cryptography"]
+    assert sorted([r.key for r in project.get_dependencies("test")]) == ["pytest"]
+    assert sorted([r.key for r in project.get_dependencies("all")]) == ["mkdocs", "pytest"]
+    assert sorted(project.iter_groups()) == [
+        "all",
+        "default",
+        "doc",
+        "security",
+        "test",
+        "venv",
+    ]
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/test_project.py, line 194, in test_select_dependencies
+    assert sorted(project.iter_groups()) == [
+File src/pdm/project/core.py, line 441, in Project::iter_groups
+```
+
+## 2. src/pdm/project/core.py - Project::use_pyproject_dependencies
+
+Example test (tests/cli/test_add.py - test_add_editable_package_with_extras):
+```python
+def test_add_editable_package_with_extras(project, working_set, pdm):
+    project.environment.python_requires = PySpecSet(">=3.6")
+    dep_path = FIXTURES.joinpath("projects/demo").as_posix()
+    pdm(["add", "-dGdev", "-e", f"{dep_path}[security]"], obj=project, strict=True)
+    assert f"-e {path_to_url(dep_path)}#egg=demo[security]" in project.use_pyproject_dependencies("dev", True)[0]
+    assert "demo" in working_set
+    assert "requests" in working_set
+    assert "urllib3" in working_set
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/cli/test_add.py, line 260, in test_add_editable_package_with_extras
+    assert f"-e {path_to_url(dep_path)}#egg=demo[security]" in project.use_pyproject_dependencies("dev", True)[0]
+File src/pdm/project/core.py, line 629, in Project::use_pyproject_dependencies
+```
+
+## 3. src/pdm/cli/filters.py - GroupSelection::__iter__
+
+Example test (tests/test_utils.py - test_dependency_group_selection):
+```python
+@pytest.mark.parametrize(
+    "args,golden",
+    [
+        ({"default": True, "dev": None, "groups": ()}, ["default", "test", "doc"]),
+        (
+            {"default": True, "dev": None, "groups": [":all"]},
+            ["default", "web", "auth", "test", "doc"],
+        ),
+        (
+            {"default": True, "dev": True, "groups": ["web"]},
+            ["default", "web", "test", "doc"],
+        ),
+        (
+            {"default": True, "dev": None, "groups": ["web"]},
+            ["default", "web", "test", "doc"],
+        ),
+        ({"default": True, "dev": None, "groups": ["test"]}, ["default", "test"]),
+        (
+            {"default": True, "dev": None, "groups": ["test", "web"]},
+            ["default", "test", "web"],
+        ),
+        ({"default": True, "dev": False, "groups": ["web"]}, ["default", "web"]),
+        ({"default": False, "dev": None, "groups": ()}, ["test", "doc"]),
+    ],
+)
+def test_dependency_group_selection(project, args, golden):
+    setup_dependencies(project)
+    selection = GroupSelection(project, **args)
+    assert sorted(golden) == sorted(selection)
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File tests/test_utils.py, line 466, in test_dependency_group_selection
+    assert sorted(golden) == sorted(selection)
+File src/pdm/cli/filters.py, line 118, in GroupSelection::__iter__
+    return iter(self._translated_groups)
+File src/pdm/cli/filters.py, line 69, in GroupSelection::_translated_groups
+```
+
+## 4. src/pdm/pytest.py - caller
+
+Example test (tests/cli/test_add.py - test_add_package):
+```python
+def test_add_package(project, working_set, dev_option, pdm):
+    pdm(["add", *dev_option, "requests"], obj=project, strict=True)
+    group = project.pyproject.dependency_groups["dev"] if dev_option else project.pyproject.metadata["dependencies"]
+
+    assert group[0] == "requests>=2.19.1"
+    locked_candidates = project.get_locked_repository().candidates
+    assert locked_candidates["idna"].version == "2.7"
+    for package in ("requests", "idna", "chardet", "urllib3", "certifi"):
+        assert package in working_set
+```
+
+Call trace with Patch 1 applied:
+```
+File tests/cli/test_add.py, line 77, in test_add_editable_package
+    pdm(["sync", "--no-editable"], obj=project, strict=True)
+File src/pdm/pytest.py, line 648, in caller
+    core.main(args, "pdm", obj=obj, **kwargs)
+File src/pdm/core.py, line 262, in Core::main
+    self.handle(project, options)
+File src/pdm/core.py, line 194, in Core::handle
+    command.handle(project, options)
+File src/pdm/cli/commands/sync.py, line 50, in Command::handle
+    no_self=options.no_self or "default" not in selection,
+File src/pdm/cli/filters.py, line 121, in GroupSelection::__contains__
+    return group in self._translated_groups
+File src/pdm/cli/filters.py, line 69, in GroupSelection::_translated_groups
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/cli/test_add.py, line 14, in test_add_package
+    pdm(["add", *dev_option, "requests"], obj=project, strict=True)
+File src/pdm/pytest.py, line 648, in caller
+    core.main(args, "pdm", obj=obj, **kwargs)
+File src/pdm/core.py, line 262, in Core::main
+    self.handle(project, options)
+File src/pdm/core.py, line 194, in Core::handle
+    command.handle(project, options)
+File src/pdm/cli/commands/add.py, line 71, in Command::handle
+    self.do_add(
+File src/pdm/cli/commands/add.py, line 88, in Command::do_add
+```
+
+## 5. src/pdm/cli/actions.py - do_lock
+
+Example test (tests/cli/test_lock.py - test_lock_dependencies):
+```python
+@pytest.mark.usefixtures("repository")
+def test_lock_dependencies(project):
+    project.add_dependencies(["requests"])
+    actions.do_lock(project)
+    assert project.lockfile.exists
+    locked = project.get_locked_repository().candidates
+    for package in ("requests", "idna", "chardet", "certifi"):
+        assert package in locked
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/cli/test_lock.py, line 33, in test_lock_dependencies
+    actions.do_lock(project)
+File src/pdm/cli/actions.py, line 80, in do_lock
+    groups = list(project.iter_groups())
+File src/pdm/project/core.py, line 441, in Project::iter_groups
+```
+
+## 6. src/pdm/project/core.py - Project::add_dependencies
+
+Example test (tests/cli/test_add.py - test_add_group_to_lockfile_without_package):
+```python
+def test_add_group_to_lockfile_without_package(project, working_set, pdm):
+    project.add_dependencies(["requests"])
+    project.add_dependencies(["pytz"], to_group="tz")
+    pdm(["install"], obj=project, strict=True)
+    assert "pytz" not in working_set
+    assert project.lockfile.groups == ["default"]
+    pdm(["add", "--group", "tz"], obj=project, strict=True)
+    assert project.lockfile.groups == ["default", "tz"]
+    assert "pytz" in working_set
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/cli/test_add.py, line 283, in test_add_group_to_lockfile_without_package
+    project.add_dependencies(["requests"])
+File src/pdm/project/core.py, line 701, in Project::add_dependencies
+    deps, setter = self.use_pyproject_dependencies(to_group, dev)
+File src/pdm/project/core.py, line 629, in Project::use_pyproject_dependencies
+```
+
+## 7. src/pdm/resolver/resolvelib.py - RLResolver::resolve
+
+Example test (tests/resolver/test_resolve.py - test_resolve_direct_minimal_versions):
+```python
+def test_resolve_direct_minimal_versions(resolve, repository, project):
+    repository.add_candidate("pytz", "2019.6")
+    project.add_dependencies(["django"])
+    result = resolve(["django"], ">=3.6", direct_minimal_versions=True)
+    assert result["django"].version == "1.11.8"
+    assert result["pytz"].version == "2019.6"
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/resolver/test_resolve.py, line 392, in test_resolve_direct_minimal_versions
+    result = resolve(["django"], ">=3.6", direct_minimal_versions=True)
+File tests/resolver/test_resolve.py, line 59, in resolve_func
+    return resolver.resolve().candidates
+File src/pdm/resolver/resolvelib.py, line 51, in RLResolver::resolve
+    mapping = self._do_resolve()
+File src/pdm/resolver/resolvelib.py, line 89, in RLResolver::_do_resolve
+    result = resolver.resolve(requirements, max_rounds)
+File .venv/lib/python3.8/site-packages/resolvelib/resolvers/resolution.py, line 515, in resolve
+    state = resolution.resolve(requirements, max_rounds=max_rounds)
+File .venv/lib/python3.8/site-packages/resolvelib/resolvers/resolution.py, line 388, in resolve
+    self._add_to_criteria(self.state.criteria, r, parent=None)
+File .venv/lib/python3.8/site-packages/resolvelib/resolvers/resolution.py, line 141, in _add_to_criteria
+    if not criterion.candidates:
+File .venv/lib/python3.8/site-packages/resolvelib/structs.py, line 169, in __bool__
+    next(iter(self))
+File .venv/lib/python3.8/site-packages/resolvelib/structs.py, line 175, in __iter__
+    iterable = self._factory() if self._iterable is None else self._iterable
+File src/pdm/resolver/providers.py, line 221, in matches_gen
+    candidates = self._find_candidates(reqs[0])
+File src/pdm/resolver/providers.py, line 194, in BaseProvider::_find_candidates
+    minimal_version=self.direct_minimal_versions and self._is_direct_requirement(requirement),
+File src/pdm/resolver/providers.py, line 165, in BaseProvider::_is_direct_requirement
+    all_dependencies = chain.from_iterable(project.all_dependencies.values())
+File src/pdm/project/core.py, line 451, in Project::all_dependencies
+    return {group: self.get_dependencies(group) for group in self.iter_groups()}
+File src/pdm/project/core.py, line 441, in Project::iter_groups
+```
+
+## 8. .venv/lib/python3.8/site-packages/_pytest/fixtures.py - getfixturevalue
+
+Example test (tests/cli/test_hooks.py - hooked_project):
+```python
+@pytest.fixture
+def hooked_project(project, capfd, specs, request):
+    project.pyproject.settings["scripts"] = {hook: f"python -c \"print('{hook} CALLED')\"" for hook in pdm_signals}
+    project.pyproject.write()
+    for fixture in specs.fixtures:
+        request.getfixturevalue(fixture)
+    capfd.readouterr()
+    return project
+```
+
+Call trace with Patch 2 applied:
+```
+File tests/cli/test_hooks.py, line 243, in hooked_project
+    request.getfixturevalue(fixture)
+File .venv/lib/python3.8/site-packages/_pytest/fixtures.py, line 532, in getfixturevalue
+    fixturedef = self._get_active_fixturedef(argname)
+File .venv/lib/python3.8/site-packages/_pytest/fixtures.py, line 617, in _get_active_fixturedef
+    fixturedef.execute(request=subrequest)
+File .venv/lib/python3.8/site-packages/_pytest/fixtures.py, line 1091, in execute
+    result = ihook.pytest_fixture_setup(fixturedef=self, request=request)
+File .venv/lib/python3.8/site-packages/pluggy/_hooks.py, line 513, in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+File .venv/lib/python3.8/site-packages/pluggy/_manager.py, line 120, in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+File .venv/lib/python3.8/site-packages/pluggy/_callers.py, line 103, in _multicall
+    res = hook_impl.function(*args)
+File .venv/lib/python3.8/site-packages/_pytest/fixtures.py, line 1140, in pytest_fixture_setup
+    result = call_fixture_func(fixturefunc, request, kwargs)
+File .venv/lib/python3.8/site-packages/_pytest/fixtures.py, line 898, in call_fixture_func
+    fixture_result = fixturefunc(**kwargs)
+File tests/cli/test_hooks.py, line 250, in lock
+    project.add_dependencies(["requests"])
+File src/pdm/project/core.py, line 701, in Project::add_dependencies
+    deps, setter = self.use_pyproject_dependencies(to_group, dev)
+File src/pdm/project/core.py, line 629, in Project::use_pyproject_dependencies
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("install-pdm.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/cli/test_difftest.py (so the repository's conftest files apply), runs it with `pdm run pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

@@ -1,0 +1,264 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. haystack/components/generators/chat/openai.py - OpenAIChatGenerator::_convert_streaming_chunks_to_chat_message
+2. haystack/components/generators/chat/openai.py - OpenAIChatGenerator::run (reaches haystack/components/generators/chat/openai.py - OpenAIChatGenerator::_convert_streaming_chunks_to_chat_message)
+</functions_to_test>
+
+<patch_1>
+diff --git a/haystack/components/generators/chat/openai.py b/haystack/components/generators/chat/openai.py
+index 23bf46729..e67b6eafc 100644
+--- a/haystack/components/generators/chat/openai.py
++++ b/haystack/components/generators/chat/openai.py
+@@ -350,19 +350,19 @@ class OpenAIChatGenerator:
+         tool_calls = []
+ 
+         # Process tool calls if present in any chunk
+-        tool_call_data: Dict[str, Dict[str, str]] = {}  # Track tool calls by ID
++        tool_call_data: Dict[int, Dict[str, str]] = {}  # Track tool calls by index
+         for chunk_payload in chunks:
+             tool_calls_meta = chunk_payload.meta.get("tool_calls")
+             if tool_calls_meta:
+                 for delta in tool_calls_meta:
+-                    if not delta.id in tool_call_data:
+-                        tool_call_data[delta.id] = {"id": delta.id, "name": "", "arguments": ""}
++                    if delta.index not in tool_call_data or delta.id:
++                        tool_call_data[delta.index] = {"id": delta.id or "", "name": "", "arguments": ""}
+ 
+                     if delta.function:
+                         if delta.function.name:
+-                            tool_call_data[delta.id]["name"] = delta.function.name
++                            tool_call_data[delta.index]["name"] = delta.function.name
+                         if delta.function.arguments:
+-                            tool_call_data[delta.id]["arguments"] = delta.function.arguments
++                            tool_call_data[delta.index]["arguments"] += delta.function.arguments
+ 
+         # Convert accumulated tool call data into ToolCall objects
+         for call_data in tool_call_data.values():
+</patch_1>
+
+<patch_2>
+diff --git a/haystack/components/generators/chat/openai.py b/haystack/components/generators/chat/openai.py
+index 23bf46729d..1b872a0d7b 100644
+--- a/haystack/components/generators/chat/openai.py
++++ b/haystack/components/generators/chat/openai.py
+@@ -350,19 +350,24 @@ def _convert_streaming_chunks_to_chat_message(
+         tool_calls = []
+ 
+         # Process tool calls if present in any chunk
+-        tool_call_data: Dict[str, Dict[str, str]] = {}  # Track tool calls by ID
++        tool_call_data: Dict[str, Dict[str, str]] = {}  # Track tool calls by index
+         for chunk_payload in chunks:
+             tool_calls_meta = chunk_payload.meta.get("tool_calls")
+-            if tool_calls_meta:
++            if tool_calls_meta is not None:
+                 for delta in tool_calls_meta:
+-                    if not delta.id in tool_call_data:
+-                        tool_call_data[delta.id] = {"id": delta.id, "name": "", "arguments": ""}
++                    # We use the index of the tool call to track it across chunks since the ID is not always provided
++                    if delta.index not in tool_call_data:
++                        tool_call_data[delta.index] = {"id": "", "name": "", "arguments": ""}
+ 
+-                    if delta.function:
+-                        if delta.function.name:
+-                            tool_call_data[delta.id]["name"] = delta.function.name
+-                        if delta.function.arguments:
+-                            tool_call_data[delta.id]["arguments"] = delta.function.arguments
++                    # Save the ID if present
++                    if delta.id is not None:
++                        tool_call_data[delta.index]["id"] = delta.id
++
++                    if delta.function is not None:
++                        if delta.function.name is not None:
++                            tool_call_data[delta.index]["name"] += delta.function.name
++                        if delta.function.arguments is not None:
++                            tool_call_data[delta.index]["arguments"] += delta.function.arguments
+ 
+         # Convert accumulated tool call data into ToolCall objects
+         for call_data in tool_call_data.values():
+@@ -371,7 +376,8 @@ def _convert_streaming_chunks_to_chat_message(
+                 tool_calls.append(ToolCall(id=call_data["id"], tool_name=call_data["name"], arguments=arguments))
+             except json.JSONDecodeError:
+                 logger.warning(
+-                    "Skipping malformed tool call due to invalid JSON. Set `tools_strict=True` for valid JSON. "
++                    "OpenAI returned a malformed JSON string for tool call arguments. This tool call "
++                    "will be skipped. To always generate a valid JSON, set `tools_strict` to `True`. "
+                     "Tool call ID: {_id}, Tool name: {_name}, Arguments: {_arguments}",
+                     _id=call_data["id"],
+                     _name=call_data["name"],
+@@ -386,7 +392,7 @@ def _convert_streaming_chunks_to_chat_message(
+             "usage": {},  # we don't have usage data for streaming responses
+         }
+ 
+-        return ChatMessage.from_assistant(text=text, tool_calls=tool_calls, meta=meta)
++        return ChatMessage.from_assistant(text=text or None, tool_calls=tool_calls, meta=meta)
+ 
+     def _convert_chat_completion_to_chat_message(self, completion: ChatCompletion, choice: Choice) -> ChatMessage:
+         """
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. haystack/components/generators/chat/openai.py - OpenAIChatGenerator::_convert_streaming_chunks_to_chat_message
+
+Example test (test/components/generators/chat/test_openai.py - TestOpenAIChatGenerator::test_convert_streaming_chunks_to_chat_message_tool_calls_in_any_chunk):
+```python
+    def test_convert_streaming_chunks_to_chat_message_tool_calls_in_any_chunk(self):
+        """Test that tool calls can be found in any chunk of the streaming response."""
+        component = OpenAIChatGenerator(api_key=Secret.from_token("test-api-key"))
+
+        # Create a list of chunks where tool calls appear in different positions
+        chunks = [
+            # First chunk has no tool calls
+            StreamingChunk("Hello! Let me help you with that. "),
+            # Second chunk has the first tool call
+            StreamingChunk("I'll check the weather. "),
+            # Third chunk has no tool calls
+            StreamingChunk("Now, let me check another city. "),
+            # Fourth chunk has another tool call
+            StreamingChunk(""),
+        ]
+
+        # Add received_at to first chunk
+        chunks[0].meta["received_at"] = "2024-02-07T14:21:47.446186Z"
+
+        # Add tool calls meta to second chunk
+        chunks[1].meta["tool_calls"] = [
+            chat_completion_chunk.ChoiceDeltaToolCall(
+                index=0,
+                id="call_1",
+                type="function",
+                function=chat_completion_chunk.ChoiceDeltaToolCallFunction(
+                    name="get_weather", arguments='{"city": "London"}'
+                ),
+            )
+        ]
+
+        # Add tool calls meta to fourth chunk
+        chunks[3].meta["tool_calls"] = [
+            chat_completion_chunk.ChoiceDeltaToolCall(
+                index=0,  # Same index as first tool call since it's the same function
+                id="call_1",  # Same ID as first tool call since it's the same function
+                type="function",
+                function=chat_completion_chunk.ChoiceDeltaToolCallFunction(
+                    name="get_weather", arguments='{"city": "Paris"}'
+                ),
+            )
+        ]
+
+        # Add required meta information to the last chunk
+        chunks[-1].meta.update({"model": "gpt-4", "index": 0, "finish_reason": "tool_calls"})
+
+        # Create the final ChatCompletionChunk that would be passed as the first parameter
+        final_chunk = ChatCompletionChunk(
+            id="chatcmpl-123",
+            model="gpt-4",
+            object="chat.completion.chunk",
+            created=1234567890,
+            choices=[
+                chat_completion_chunk.Choice(
+                    index=0,
+                    finish_reason="tool_calls",
+                    delta=chat_completion_chunk.ChoiceDelta(
+                        tool_calls=[
+                            chat_completion_chunk.ChoiceDeltaToolCall(
+                                index=0,
+    ...
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File test/components/generators/chat/test_openai.py, line 647, in TestOpenAIChatGenerator::test_convert_streaming_chunks_to_chat_message_tool_calls_in_any_chunk
+    result = component._convert_streaming_chunks_to_chat_message(final_chunk, chunks)
+File haystack/components/generators/chat/openai.py, line 340, in OpenAIChatGenerator::_convert_streaming_chunks_to_chat_message
+```
+
+## 2. haystack/components/generators/chat/openai.py - OpenAIChatGenerator::run
+
+Example test (test/components/generators/chat/test_openai.py - TestOpenAIChatGenerator::test_run_with_params_streaming):
+```python
+    def test_run_with_params_streaming(self, chat_messages, openai_mock_chat_completion_chunk):
+        streaming_callback_called = False
+
+        def streaming_callback(chunk: StreamingChunk) -> None:
+            nonlocal streaming_callback_called
+            streaming_callback_called = True
+
+        component = OpenAIChatGenerator(
+            api_key=Secret.from_token("test-api-key"), streaming_callback=streaming_callback
+        )
+        response = component.run(chat_messages)
+
+        # check we called the streaming callback
+        assert streaming_callback_called
+
+        # check that the component still returns the correct response
+        assert isinstance(response, dict)
+        assert "replies" in response
+        assert isinstance(response["replies"], list)
+        assert len(response["replies"]) == 1
+        assert [isinstance(reply, ChatMessage) for reply in response["replies"]]
+        assert "Hello" in response["replies"][0].text  # see openai_mock_chat_completion_chunk
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File test/components/generators/chat/test_openai.py, line 316, in TestOpenAIChatGenerator::test_run_with_params_streaming
+    response = component.run(chat_messages)
+File haystack/components/generators/chat/openai.py, line 254, in OpenAIChatGenerator::run
+    completions = self._handle_stream_response(
+File haystack/components/generators/chat/openai.py, line 323, in OpenAIChatGenerator::_handle_stream_response
+    return [self._convert_streaming_chunks_to_chat_message(chunk, chunks)]
+File haystack/components/generators/chat/openai.py, line 340, in OpenAIChatGenerator::_convert_streaming_chunks_to_chat_message
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("e2e.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as test/components/generators/chat/test_difftest.py (so the repository's conftest files apply), runs it with `python -m pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

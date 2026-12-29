@@ -1,0 +1,189 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. dynaconf/base.py - Settings::populate_obj
+2. dynaconf/contrib/django_dynaconf_v2.py - load (reaches dynaconf/base.py - Settings::populate_obj)
+</functions_to_test>
+
+<patch_1>
+diff --git a/dynaconf/base.py b/dynaconf/base.py
+index 759cf42..42e72ef 100644
+--- a/dynaconf/base.py
++++ b/dynaconf/base.py
+@@ -1469,6 +1469,7 @@ class Settings:
+         merge=False,
+         merge_unique=False,
+         internal=False,
++        raw_dict=False,
+     ):
+         """Given the `obj` populate it using self.store items.
+ 
+@@ -1477,6 +1478,8 @@ class Settings:
+         :param ignore: A list of keys to be excluded.
+         """
+         merge = merge or self.get("MERGE_ENABLED_FOR_DYNACONF")
++        if raw_dict:
++            raw_data = self.to_dict(internal=internal)
+         keys = keys or self.keys()
+         for key in keys:
+             if not internal:
+@@ -1485,7 +1488,7 @@ class Settings:
+             key = upperfy(key)
+             if ignore and key in ignore:
+                 continue
+-            value = self.get(key, empty)
++            value = raw_data.get(key, empty) if raw_dict else self.get(key, empty)
+ 
+             if isinstance(value, (list, dict)):
+                 if isinstance(value, dict):
+</patch_1>
+
+<patch_2>
+diff --git a/dynaconf/base.py b/dynaconf/base.py
+index 759cf422f..fa8260aa5 100644
+--- a/dynaconf/base.py
++++ b/dynaconf/base.py
+@@ -1469,24 +1469,30 @@ def populate_obj(
+         merge=False,
+         merge_unique=False,
+         internal=False,
++        convert_to_dict=False,
+     ):
+         """Given the `obj` populate it using self.store items.
+ 
+         :param obj: An object to be populated, a class instance.
+         :param keys: A list of keys to be included.
+         :param ignore: A list of keys to be excluded.
++        :param merge: Merge values with values existing in object.
++        :param merge_unique: Merge without duplication.
++        :param internal: Include internal keys.
++        :param convert_to_dict: Convert the settings to a pure dict (no Box)
++         before populating.
+         """
+         merge = merge or self.get("MERGE_ENABLED_FOR_DYNACONF")
++        data = self.to_dict(internal=internal) if convert_to_dict else self
+         keys = keys or self.keys()
+         for key in keys:
++            key = upperfy(key)
+             if not internal:
+                 if key in UPPER_DEFAULT_SETTINGS:
+                     continue
+-            key = upperfy(key)
+             if ignore and key in ignore:
+                 continue
+-            value = self.get(key, empty)
+-
++            value = data.get(key, empty)
+             if isinstance(value, (list, dict)):
+                 if isinstance(value, dict):
+                     if "dynaconf_merge" in value:
+@@ -1500,7 +1506,6 @@ def populate_obj(
+                         merge = merge_unique = True
+                 if merge and (existing := getattr(obj, key, None)):
+                     value = object_merge(existing, value, merge_unique)
+-
+             if value is not empty:
+                 setattr(obj, key, value)
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. dynaconf/base.py - Settings::populate_obj
+
+Example test (tests/test_base.py - test_populate_obj):
+```python
+def test_populate_obj(settings):
+    class Obj:
+        pass
+
+    obj = Obj()
+
+    settings.populate_obj(obj)
+
+    assert obj.DEBUG is True
+    assert obj.VALUE == 42.1
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File tests/test_base.py, line 109, in test_populate_obj
+    settings.populate_obj(obj)
+File dynaconf/base.py, line 1464, in Settings::populate_obj
+```
+
+## 2. dynaconf/contrib/django_dynaconf_v2.py - load
+
+Example test (tests/test_django.py - test_djdt_382):
+```python
+def test_djdt_382(tmpdir):
+    settings_file = tmpdir.join("settings.py")
+    settings_file.write("\n".join(["SECRET_KEY = 'dasfadfds2'"]))
+    tmpdir.join("__init__.py").write("")
+    os.environ["DJANGO_SETTINGS_MODULE"] = "settings"
+    sys.path.append(str(tmpdir))
+    __import__("settings")
+    settings = dynaconf.DjangoDynaconf("settings", environments=True)
+    settings.configure(settings_module="settings")
+    assert settings.SECRET_KEY == "dasfadfds2"
+    assert settings.is_overridden("FOO") is False
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File tests/test_django.py, line 16, in test_djdt_382
+    settings = dynaconf.DjangoDynaconf("settings", environments=True)
+File dynaconf/contrib/django_dynaconf_v2.py, line 117, in load
+    lazy_settings.populate_obj(django_settings_module)
+File dynaconf/base.py, line 1464, in Settings::populate_obj
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("dynaconf.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as tests/test_difftest.py (so the repository's conftest files apply), runs it with `pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

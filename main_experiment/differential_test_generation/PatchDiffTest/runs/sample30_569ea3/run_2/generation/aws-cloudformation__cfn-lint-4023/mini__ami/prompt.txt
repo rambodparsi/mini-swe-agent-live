@@ -1,0 +1,366 @@
+=== system ===
+You are an assistant specializing in software testing. Your task is to write a Python test file that distinguishes two patches of the same repository: each test should pass with one patch and fail with the other. Analyze how the changes made by each patch affect the behavior of the functions to be tested, and test that behavior through the project's public interface.
+
+=== user ===
+Two patches, Patch 1 and Patch 2, change the same repository. Neither patch is known to be correct, and they may or may not behave differently. Based on the code and the patch details below, carefully analyze the two patches step by step to determine whether there is any semantic difference between them. Analyze the relationship between each function to be tested and the functions the patches modify, and how the changes affect the behavior of the function to be tested. Once the relationship and impact are clear, write tests that semantically differentiate between the patches: each test passes with one patch and fails with the other.
+
+<task>
+1. Before writing any test, write /work/analysis.md: where the two patches differ in behavior, and for each difference, which inputs to the functions below should reveal it.
+2. Write your tests in /work/test_diff.py: 1 to 3 tests for each function to be tested. Each test checks a different behavior or a different class of input; do not repeat a difference that another test already shows. Run them with `difftest` and revise them until they behave as you intend.
+3. Write /work/target_report.json, which says for each function to be tested which of your tests cover it, or why you found no difference there:
+   {"targets": [{"target": "<file> - <function>", "tests": ["test_name", ...], "reason": "<empty if tests is not empty>"}]}
+4. Finish (see "Finishing" below).
+</task>
+
+<functions_to_test>
+1. src/cfnlint/rules/resources/iam/Permissions.py - Permissions::validate
+2. src/cfnlint/rules/_rules.py - RulesCollection::run (reaches src/cfnlint/rules/resources/iam/Permissions.py - Permissions::validate)
+3. src/cfnlint/rules/_rules.py - Rules::run (reaches src/cfnlint/rules/resources/iam/Permissions.py - Permissions::validate)
+</functions_to_test>
+
+<patch_1>
+diff --git a/src/cfnlint/rules/resources/iam/Permissions.py b/src/cfnlint/rules/resources/iam/Permissions.py
+index b5ca203fc..28efaa535 100644
+--- a/src/cfnlint/rules/resources/iam/Permissions.py
++++ b/src/cfnlint/rules/resources/iam/Permissions.py
+@@ -40,6 +40,8 @@ class Permissions(CfnLintKeyword):
+         actions = ensure_list(instance)
+ 
+         for action in actions:
++            if not isinstance(action, str):
++                continue
+             if action == "*":
+                 continue
+             if ":" not in action:
+</patch_1>
+
+<patch_2>
+diff --git a/src/cfnlint/rules/resources/iam/Permissions.py b/src/cfnlint/rules/resources/iam/Permissions.py
+index b5ca203fc..35576af1a 100644
+--- a/src/cfnlint/rules/resources/iam/Permissions.py
++++ b/src/cfnlint/rules/resources/iam/Permissions.py
+@@ -40,6 +40,8 @@ class Permissions(CfnLintKeyword):
+         actions = ensure_list(instance)
+ 
+         for action in actions:
++            if not validator.is_type(action, "string"):
++                continue
+             if action == "*":
+                 continue
+             if ":" not in action:
+</patch_2>
+
+<developer_tests>
+Existing tests of the repository that call the functions to be tested, with the call trace from the test to a function that a patch modifies. Use them to understand how the project sets up and calls these functions.
+
+## 1. src/cfnlint/rules/resources/iam/Permissions.py - Permissions::validate
+
+Example test (test/unit/rules/resources/iam/test_iam_permissions.py - test_permissions):
+```python
+@pytest.mark.parametrize(
+    "name,instance,err_count",
+    [
+        ("Valid string", "s3:GetObject", 0),
+        ("Valid list", ["s3:GetObject"], 0),
+        ("Invalid string", "s3:Foo", 1),
+        ("Invalid list", ["s3:Foo"], 1),
+        ("Valid astrisk for permission", ["s3:*"], 0),
+        ("Valid all astrisk", ["*"], 0),
+        ("Valid string with ending astrisk", "s3:Get*", 0),
+        ("Valid string with starting astrisk", "s3:*Object", 0),
+        ("Invalid list", ["s3:Foo"], 1),
+        ("Invalid string with ending astrisk", "s3:Foo*", 1),
+        ("Invalid string with starting astrisk", "s3:*Foo", 1),
+        ("Invalid service", "foo:Bar", 1),
+        ("Empty string", "", 1),
+    ],
+)
+def test_permissions(name, instance, err_count, rule, validator):
+    errors = list(rule.validate(validator, {}, instance, {}))
+    assert len(errors) == err_count, f"Test {name!r} got {errors!r}"
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File test/unit/rules/resources/iam/test_iam_permissions.py, line 36, in test_permissions
+    errors = list(rule.validate(validator, {}, instance, {}))
+File src/cfnlint/rules/resources/iam/Permissions.py, line 32, in Permissions::validate
+```
+
+## 2. src/cfnlint/rules/_rules.py - RulesCollection::run
+
+Example test (test/unit/module/test_rules_collections.py - TestRulesCollection::test_fail_run):
+```python
+    def test_fail_run(self):
+        """Test failure run"""
+        filename = "test/fixtures/templates/bad/generic.yaml"
+        template = cfnlint.decode.cfn_yaml.load(filename)
+        cfn = Template(filename, template, ["us-east-1"])
+        expected_err_count = 38
+        matches = []
+        matches.extend(self.rules.run(filename, cfn))
+        assert (
+            len(matches) == expected_err_count
+        ), "Expected {} failures, got {}".format(expected_err_count, len(matches))
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File test/unit/module/test_rules_collections.py, line 74, in TestRulesCollection::test_fail_run
+    matches.extend(self.rules.run(filename, cfn))
+File src/cfnlint/rules/_rules.py, line 344, in RulesCollection::run
+    self.run_check(rule.matchall, filename, rule.id, filename, cfn)
+File src/cfnlint/rules/_rules.py, line 307, in RulesCollection::run_check
+    for match in check(*args):
+File src/cfnlint/rules/_rule.py, line 182, in wrapper
+    for result in match_function(self, filename, cfn, *args, **kwargs):
+File src/cfnlint/rules/_rule.py, line 322, in CloudFormationLintRule::matchall
+    return self.match(cfn)  # pylint: disable=E1102
+File src/cfnlint/rules/jsonschema/JsonSchema.py, line 82, in JsonSchema::match
+    matches.extend(self.json_schema_validate(cfn_validator, cfn.template, []))
+File src/cfnlint/rules/jsonschema/Base.py, line 86, in BaseJsonSchema::json_schema_validate
+    for err in validator.iter_errors(properties):
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 557, in properties
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/rules/jsonschema/CfnLint.py, line 33, in CfnLint::cfnLint
+    for err in rule.validate(validator, keyword, instance, schema):
+File src/cfnlint/rules/resources/Configuration.py, line 69, in Configuration::validate
+    yield from self._iter_errors(cfn_validator, instance)
+File src/cfnlint/rules/jsonschema/CfnLintJsonSchema.py, line 48, in CfnLintJsonSchema::_iter_errors
+    errs = list(validator.iter_errors(instance))
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/rules/resources/Configuration.py, line 57, in Configuration::_pattern_properties
+    yield from patternProperties(validator, aP, instance, schema)
+File src/cfnlint/jsonschema/_keywords.py, line 538, in patternProperties
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 587, in ref
+    yield from validator.descend(instance, resolved)
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/rules/jsonschema/CfnLint.py, line 33, in CfnLint::cfnLint
+    for err in rule.validate(validator, keyword, instance, schema):
+File src/cfnlint/rules/resources/properties/Properties.py, line 116, in Properties::validate
+    for err in self._validate(region_validator, properties):
+File src/cfnlint/rules/jsonschema/Base.py, line 109, in BaseJsonSchema::_validate
+    for err in validator.iter_errors(instance):
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 557, in properties
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/rules/jsonschema/CfnLint.py, line 33, in CfnLint::cfnLint
+    for err in rule.validate(validator, keyword, instance, schema):
+File src/cfnlint/rules/resources/iam/Policy.py, line 73, in Policy::validate
+    for err in iam_validator.iter_errors(policy):
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 557, in properties
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 346, in items
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 587, in ref
+    yield from validator.descend(instance, resolved)
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 557, in properties
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 587, in ref
+    yield from validator.descend(instance, resolved)
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/rules/jsonschema/CfnLint.py, line 33, in CfnLint::cfnLint
+    for err in rule.validate(validator, keyword, instance, schema):
+File src/cfnlint/rules/resources/iam/Permissions.py, line 32, in Permissions::validate
+```
+
+## 3. src/cfnlint/rules/_rules.py - Rules::run
+
+Example test (test/unit/module/cfn_json/test_cfn_json.py - TestCfnJson::test_success_parse):
+```python
+    def test_success_parse(self):
+        """Test Successful JSON Parsing"""
+        for _, values in self.filenames.items():
+            filename = values.get("filename")
+            failures = values.get("failures")
+
+            template = cfnlint.decode.cfn_json.load(filename)
+            cfn = Template(filename, template, ["us-east-1"])
+
+            matches = list(self.rules.run(filename, cfn, self.config))
+            assert (
+                len(matches) == failures
+            ), "Expected {} failures, got {} on {}".format(failures, matches, filename)
+```
+
+Call trace (the same with both patches, apart from line numbers; shown with Patch 1 applied):
+```
+File test/unit/module/cfn_json/test_cfn_json.py, line 63, in TestCfnJson::test_success_parse
+    matches = list(self.rules.run(filename, cfn, self.config))
+File src/cfnlint/rules/_rules.py, line 143, in Rules::run
+    yield from self._filter_matches(
+File src/cfnlint/rules/_rules.py, line 119, in Rules::_filter_matches
+    for match in matches:
+File src/cfnlint/rules/_rules.py, line 98, in Rules::run_check
+    yield from iter(check(*args))
+File src/cfnlint/rules/_rule.py, line 182, in wrapper
+    for result in match_function(self, filename, cfn, *args, **kwargs):
+File src/cfnlint/rules/_rule.py, line 322, in CloudFormationLintRule::matchall
+    return self.match(cfn)  # pylint: disable=E1102
+File src/cfnlint/rules/jsonschema/JsonSchema.py, line 82, in JsonSchema::match
+    matches.extend(self.json_schema_validate(cfn_validator, cfn.template, []))
+File src/cfnlint/rules/jsonschema/Base.py, line 86, in BaseJsonSchema::json_schema_validate
+    for err in validator.iter_errors(properties):
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 557, in properties
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/rules/jsonschema/CfnLint.py, line 33, in CfnLint::cfnLint
+    for err in rule.validate(validator, keyword, instance, schema):
+File src/cfnlint/rules/resources/Configuration.py, line 69, in Configuration::validate
+    yield from self._iter_errors(cfn_validator, instance)
+File src/cfnlint/rules/jsonschema/CfnLintJsonSchema.py, line 48, in CfnLintJsonSchema::_iter_errors
+    errs = list(validator.iter_errors(instance))
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/rules/resources/Configuration.py, line 57, in Configuration::_pattern_properties
+    yield from patternProperties(validator, aP, instance, schema)
+File src/cfnlint/jsonschema/_keywords.py, line 538, in patternProperties
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 587, in ref
+    yield from validator.descend(instance, resolved)
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/rules/jsonschema/CfnLint.py, line 33, in CfnLint::cfnLint
+    for err in rule.validate(validator, keyword, instance, schema):
+File src/cfnlint/rules/resources/properties/Properties.py, line 116, in Properties::validate
+    for err in self._validate(region_validator, properties):
+File src/cfnlint/rules/jsonschema/Base.py, line 109, in BaseJsonSchema::_validate
+    for err in validator.iter_errors(instance):
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 557, in properties
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/rules/jsonschema/CfnLint.py, line 33, in CfnLint::cfnLint
+    for err in rule.validate(validator, keyword, instance, schema):
+File src/cfnlint/rules/resources/iam/Policy.py, line 73, in Policy::validate
+    for err in iam_validator.iter_errors(policy):
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 557, in properties
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 346, in items
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 587, in ref
+    yield from validator.descend(instance, resolved)
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 557, in properties
+    yield from validator.descend(
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/jsonschema/_keywords.py, line 587, in ref
+    yield from validator.descend(instance, resolved)
+File src/cfnlint/jsonschema/validators.py, line 304, in descend
+    for error in self.evolve(
+File src/cfnlint/jsonschema/validators.py, line 246, in iter_errors
+    for err in (
+File src/cfnlint/rules/jsonschema/CfnLint.py, line 33, in CfnLint::cfnLint
+    for err in rule.validate(validator, keyword, instance, schema):
+File src/cfnlint/rules/resources/iam/Permissions.py, line 32, in Permissions::validate
+```
+
+</developer_tests>
+
+<rules>
+- Neither patch is to be treated as correct. Every assertion states a value or an exception that you observed with `difftest` (or by running the code) under one of the patches; never assert a value you expect without having observed it.
+- Use only inputs that the function's signature and docstring, the repository's tests or its documentation allow.
+- Observe behavior through the project's public interface:
+  - V1, no private state. Do not read, call or assert on private attributes, methods or functions (names with one leading underscore).
+    Permitted: `assert config.get("timeout") == 30`. Not permitted: `assert config._values["timeout"] == 30`.
+  - V2, no replaced project code. Do not patch, mock or overwrite functions, classes, modules or attributes of the project itself. Replacing external dependencies (network, file system, third-party services) is permitted.
+    Permitted: `monkeypatch.setattr("requests.get", fake_get)`. Not permitted: `mock.patch("cfnlint.module.helper", return_value=1)`.
+  - V3, no code inspection. Do not read or parse the project's source files, and do not inspect its code objects; inspecting a signature is permitted.
+    Permitted: `inspect.signature(func)`. Not permitted: `inspect.getsource(func)` or reading the text of a `.py` file.
+  `difftest` warns about tests that break these rules; such tests are flagged when the run is evaluated.
+- Tests must be deterministic: do not depend on the current time, randomness, the network, the order of sets or dictionaries, or state shared with other tests.
+- Keep each test small: it checks one behavior, contains the name of the function it tests in its own name, and has a one-line docstring saying which difference it checks.
+</rules>
+
+<environment>
+You work in a Linux shell. Each response explains briefly what you are doing and makes at least one bash tool call; every command runs in a new subshell (prefix commands with `cd DIR &&` where needed). Use non-interactive commands only.
+
+- /testbed: the repository before either patch. Do not modify it.
+- /patch1, /patch2: the repository with Patch 1 or Patch 2 applied, for reading. Do not modify them.
+- /work: your working directory.
+- `difftest [FILE]` (default /work/test_diff.py) copies the file into the repository as test/integration/test_difftest.py (so the repository's conftest files apply), runs it with `SWE100_FREEZE_DATE=2025-03-18T14:26:15 PYTHONPATH="/tmp/swe100-clock${PYTHONPATH:+:$PYTHONPATH}" pytest` under the base commit, Patch 1 and Patch 2, and shows each test's outcome under the three versions, the exception of each test that did not pass, and validity warnings. Run tests with `difftest`: pytest started in /patch1 or /patch2 imports the code from /testbed, not the patch. You can also run the repository's own test files with `difftest`.
+</environment>
+
+<finishing>
+When /work/test_diff.py holds tests that pass with one patch and fail with the other, and /work/target_report.json is written, finish with this exact command, as a command of its own:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo TESTS_SUBMITTED
+
+If you found no test that passes with one patch and fails with the other, write /work/target_report.json with a reason for each function, then finish with:
+
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && echo NO_DIFFERENCE_FOUND
+
+You cannot continue working after this command.
+</finishing>

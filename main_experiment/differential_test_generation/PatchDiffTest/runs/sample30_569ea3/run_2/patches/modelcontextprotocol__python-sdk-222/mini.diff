@@ -1,0 +1,205 @@
+diff --git a/src/mcp/server/fastmcp/resources/base.py b/src/mcp/server/fastmcp/resources/base.py
+index b2050e7..3293d22 100644
+--- a/src/mcp/server/fastmcp/resources/base.py
++++ b/src/mcp/server/fastmcp/resources/base.py
+@@ -1,6 +1,7 @@
+ """Base classes and interfaces for FastMCP resources."""
+ 
+ import abc
++from collections.abc import Sequence
+ from typing import Annotated
+ 
+ from pydantic import (
+@@ -13,6 +14,8 @@ from pydantic import (
+     field_validator,
+ )
+ 
++from mcp.server.lowlevel.helper_types import ReadResourceContents
++
+ 
+ class Resource(BaseModel, abc.ABC):
+     """Base class for all resources."""
+@@ -43,6 +46,8 @@ class Resource(BaseModel, abc.ABC):
+         raise ValueError("Either name or uri must be provided")
+ 
+     @abc.abstractmethod
+-    async def read(self) -> str | bytes:
+-        """Read the resource content."""
++    async def read(
++        self,
++    ) -> str | bytes | ReadResourceContents | Sequence[ReadResourceContents]:
++        """Read the resource content, optionally returning multiple content items."""
+         pass
+diff --git a/src/mcp/server/fastmcp/resources/types.py b/src/mcp/server/fastmcp/resources/types.py
+index d9fe2de..407b315 100644
+--- a/src/mcp/server/fastmcp/resources/types.py
++++ b/src/mcp/server/fastmcp/resources/types.py
+@@ -2,7 +2,7 @@
+ 
+ import inspect
+ import json
+-from collections.abc import Callable
++from collections.abc import Callable, Sequence
+ from pathlib import Path
+ from typing import Any
+ 
+@@ -14,6 +14,7 @@ import pydantic_core
+ from pydantic import Field, ValidationInfo
+ 
+ from mcp.server.fastmcp.resources.base import Resource
++from mcp.server.lowlevel.helper_types import ReadResourceContents
+ 
+ 
+ class TextResource(Resource):
+@@ -46,12 +47,15 @@ class FunctionResource(Resource):
+     The function can return:
+     - str for text content (default)
+     - bytes for binary content
++    - ReadResourceContents or a sequence of them for explicit content items
+     - other types will be converted to JSON
+     """
+ 
+     fn: Callable[[], Any] = Field(exclude=True)
+ 
+-    async def read(self) -> str | bytes:
++    async def read(
++        self,
++    ) -> str | bytes | ReadResourceContents | Sequence[ReadResourceContents]:
+         """Read the resource by calling the wrapped function."""
+         try:
+             result = (
+@@ -59,6 +63,11 @@ class FunctionResource(Resource):
+             )
+             if isinstance(result, Resource):
+                 return await result.read()
++            if isinstance(result, ReadResourceContents):
++                return result
++            if isinstance(result, Sequence) and not isinstance(result, (str, bytes)):
++                if all(isinstance(item, ReadResourceContents) for item in result):
++                    return result
+             if isinstance(result, bytes):
+                 return result
+             if isinstance(result, str):
+diff --git a/src/mcp/server/fastmcp/server.py b/src/mcp/server/fastmcp/server.py
+index e08a161..4e543e0 100644
+--- a/src/mcp/server/fastmcp/server.py
++++ b/src/mcp/server/fastmcp/server.py
+@@ -236,7 +236,9 @@ class FastMCP:
+             for template in templates
+         ]
+ 
+-    async def read_resource(self, uri: AnyUrl | str) -> ReadResourceContents:
++    async def read_resource(
++        self, uri: AnyUrl | str
++    ) -> ReadResourceContents | Sequence[ReadResourceContents]:
+         """Read a resource by URI."""
+ 
+         resource = await self._resource_manager.get_resource(uri)
+@@ -245,7 +247,11 @@ class FastMCP:
+ 
+         try:
+             content = await resource.read()
+-            return ReadResourceContents(content=content, mime_type=resource.mime_type)
++            if isinstance(content, (str, bytes)):
++                return ReadResourceContents(
++                    content=content, mime_type=resource.mime_type
++                )
++            return content
+         except Exception as e:
+             logger.error(f"Error reading resource {uri}: {e}")
+             raise ResourceError(str(e))
+@@ -649,14 +655,16 @@ class Context(BaseModel):
+             progress_token=progress_token, progress=progress, total=total
+         )
+ 
+-    async def read_resource(self, uri: str | AnyUrl) -> ReadResourceContents:
++    async def read_resource(
++        self, uri: str | AnyUrl
++    ) -> ReadResourceContents | Sequence[ReadResourceContents]:
+         """Read a resource by URI.
+ 
+         Args:
+             uri: Resource URI to read
+ 
+         Returns:
+-            The resource content as either text or bytes
++            A content item, or a sequence of explicitly returned content items
+         """
+         assert (
+             self._fastmcp is not None
+diff --git a/src/mcp/server/lowlevel/server.py b/src/mcp/server/lowlevel/server.py
+index c0008b3..81f1e28 100644
+--- a/src/mcp/server/lowlevel/server.py
++++ b/src/mcp/server/lowlevel/server.py
+@@ -67,9 +67,9 @@ messages from the client.
+ import contextvars
+ import logging
+ import warnings
+-from collections.abc import Awaitable, Callable
++from collections.abc import Awaitable, Callable, Iterable
+ from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
+-from typing import Any, AsyncIterator, Generic, Sequence, TypeVar
++from typing import Any, AsyncIterator, Generic, TypeVar
+ 
+ import anyio
+ from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
+@@ -279,7 +279,12 @@ class Server(Generic[LifespanResultT]):
+ 
+     def read_resource(self):
+         def decorator(
+-            func: Callable[[AnyUrl], Awaitable[str | bytes | ReadResourceContents]],
++            func: Callable[
++                [AnyUrl],
++                Awaitable[
++                    str | bytes | ReadResourceContents | Iterable[ReadResourceContents]
++                ],
++            ],
+         ):
+             logger.debug("Registering handler for ReadResourceRequest")
+ 
+@@ -307,13 +312,23 @@ class Server(Generic[LifespanResultT]):
+                     case str() | bytes() as data:
+                         warnings.warn(
+                             "Returning str or bytes from read_resource is deprecated. "
+-                            "Use ReadResourceContents instead.",
++                            "Use an iterable of ReadResourceContents instead.",
+                             DeprecationWarning,
+                             stacklevel=2,
+                         )
+-                        content = create_content(data, None)
+-                    case ReadResourceContents() as contents:
+-                        content = create_content(contents.content, contents.mime_type)
++                        contents = [create_content(data, None)]
++                    case ReadResourceContents() as item:
++                        contents = [create_content(item.content, item.mime_type)]
++                    case Iterable() as items:
++                        contents = []
++                        for item in items:
++                            if not isinstance(item, ReadResourceContents):
++                                raise ValueError(
++                                    f"Unexpected resource content type: {type(item)}"
++                                )
++                            contents.append(
++                                create_content(item.content, item.mime_type)
++                            )
+                     case _:
+                         raise ValueError(
+                             f"Unexpected return type from read_resource: {type(result)}"
+@@ -321,7 +336,7 @@ class Server(Generic[LifespanResultT]):
+ 
+                 return types.ServerResult(
+                     types.ReadResourceResult(
+-                        contents=[content],
++                        contents=contents,
+                     )
+                 )
+ 
+@@ -387,7 +402,7 @@ class Server(Generic[LifespanResultT]):
+             func: Callable[
+                 ...,
+                 Awaitable[
+-                    Sequence[
++                    Iterable[
+                         types.TextContent | types.ImageContent | types.EmbeddedResource
+                     ]
+                 ],
