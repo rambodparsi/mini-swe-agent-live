@@ -496,7 +496,8 @@ The prompt version is recorded with every run.
 | Tests per target | 1 to 3 |
 | Generation runs per pair | 1 per run; the experiment is repeated in separate runs on the same tasks and settings |
 | Validation runs | 10 per version (base, Patch 1, Patch 2) |
-| Docker resources | 4 CPUs and 16 GB per container |
+| Docker resources | 4 CPUs and 16 GB per container; at most 2 containers of one task at a time |
+| Time limits in stage 3 | 4 hours per benchmark or developer-suite run, 30 minutes per developer test |
 | Decoding | the model's default settings, recorded as applied by the API |
 | Reuse threshold | similarity ≥ 0.8 to a developer test |
 | Seed | 0 (Patch 1 / Patch 2 order) |

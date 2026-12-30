@@ -1,5 +1,8 @@
 import json
 import os
+import threading
+import time
+from collections import Counter
 import subprocess
 import sys
 import tarfile
@@ -11,7 +14,7 @@ import yaml
 MODULE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODULE))
 from patchdifftest import runs  # noqa: E402
-from patchdifftest.display import interleave  # noqa: E402
+from patchdifftest.display import interleave, run_jobs  # noqa: E402
 from patchdifftest.common import MODULE, PATCHES, read_csv, runner, task_runner  # noqa: E402
 from patchdifftest.container.dt_validity import check  # noqa: E402
 from patchdifftest.marks import marks  # noqa: E402
@@ -240,3 +243,35 @@ def test_outcomes_of_a_killed_suite_are_recovered_test_by_test(tmp_path):
 def test_jobs_of_one_task_are_spread_round_robin():
     jobs = [("a", 1), ("a", 2), ("a", 3), ("b", 1), ("c", 1), ("c", 2)]
     assert interleave(jobs) == [("a", 1), ("b", 1), ("c", 1), ("a", 2), ("c", 2), ("a", 3)]
+
+
+def test_a_hung_test_errors_at_the_per_test_limit(tmp_path):
+    (tmp_path / "test_y.py").write_text("import time\n\ndef test_hang():\n    time.sleep(60)\n\ndef test_ok():\n    assert 1\n")
+    env = dict(os.environ, DT_OUT=str(tmp_path), PYTEST_PLUGINS="dt_plugin", DT_TEST_TIMEOUT="1",
+               PYTHONPATH=str(MODULE / "patchdifftest" / "container"))  # fmt: skip
+    start = time.time()
+    subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "test_y.py"], cwd=tmp_path, env=env,
+                   capture_output=True)  # fmt: skip
+    assert time.time() - start < 30
+    assert json.loads((tmp_path / "outcomes.json").read_text()) == {"test_y.py::test_hang": "error", "test_y.py::test_ok": "passed"}
+    assert json.loads((tmp_path / "details.json").read_text())["test_y.py::test_hang"]["type"] == "TimeoutError"
+
+
+def test_at_most_two_jobs_of_a_task_run_at_once(tmp_path):
+    cfg = runs.open_run(runs.new_run(toy_config(tmp_path)).parent.parent.parent / "config.yaml")
+    running, most, lock = Counter(), Counter(), threading.Lock()
+
+    def job(task):
+        def fn():
+            with lock:
+                running[task] += 1
+                most[task] = max(most[task], running[task])
+            time.sleep(0.05)
+            with lock:
+                running[task] -= 1
+            return "done"
+        return fn
+
+    counts = run_jobs(cfg, "3", [(t, str(i), job(t)) for t in ("a", "b") for i in range(5)], workers=6, skipped=0)
+    assert (counts["jobs"], counts["errors"], dict(most)) == (10, 0, {"a": 2, "b": 2})
+    assert len(read_csv(cfg.out("timing.csv"))) == 10

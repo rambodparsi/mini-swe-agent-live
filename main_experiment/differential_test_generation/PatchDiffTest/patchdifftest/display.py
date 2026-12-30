@@ -90,8 +90,9 @@ def interleave(jobs: list[tuple]) -> list[tuple]:
 
 
 def run_jobs(cfg, stage: str, jobs: list[tuple[str, str, Callable]], workers: int, skipped: int) -> dict:
-    """jobs: (task, item, function returning a result label, or a label and extra columns of timing.csv). Returns the
-    counts that run.json records."""
+    """jobs: (task, item, function returning a result label, or a label and extra columns of timing.csv), started
+    round-robin by task with at most cfg.max_jobs_per_task of one task running at once. Returns the counts that
+    run.json records."""
     from patchdifftest.box import remove_running
     from patchdifftest.runs import now, record_job
 
@@ -117,14 +118,36 @@ def run_jobs(cfg, stage: str, jobs: list[tuple[str, str, Callable]], workers: in
                              seconds=round(time.time() - start), status=result, **extra))  # fmt: skip
         display.finished(w, task, name, result)
 
+    pending, running, cond, cap = interleave(jobs), Counter(), threading.Condition(), cfg.max_jobs_per_task
+
+    def next_job():
+        with cond:
+            while pending:
+                for i, job in enumerate(pending):
+                    if running[job[0]] < cap:
+                        running[job[0]] += 1
+                        return pending.pop(i)
+                cond.wait()
+        return None
+
+    def loop(display):
+        while (job := next_job()) is not None:
+            try:
+                work(*job, display)
+            finally:
+                with cond:
+                    running[job[0]] -= 1
+                    cond.notify_all()
+
     with Display(title, len(jobs), workers, skipped) as display, ThreadPoolExecutor(workers) as pool:
-        futures = [pool.submit(work, task, name, fn, display) for task, name, fn in interleave(jobs)]
+        futures = [pool.submit(loop, display) for _ in range(workers)]
         try:
             for f in as_completed(futures):
                 f.result()
         except KeyboardInterrupt:
-            for f in futures:
-                f.cancel()
+            with cond:
+                pending.clear()
+                cond.notify_all()
             remove_running()
             raise
         finally:

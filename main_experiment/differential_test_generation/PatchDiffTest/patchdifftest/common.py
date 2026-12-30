@@ -40,6 +40,7 @@ class Config:
     agent: dict
     samples_table: Path | None = None
     max_gold_failures: int = 5
+    max_jobs_per_task: int = 2
     only: list[str] = field(default_factory=list)
 
     @classmethod

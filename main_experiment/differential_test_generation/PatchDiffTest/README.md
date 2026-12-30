@@ -61,8 +61,11 @@ The same holds for stage 3: with 12 workers on 32 cores (48 CPUs asked for), run
 slower than the dry-run's (median), the longest ones three times slower, and privacyidea-4233 reached the 4-hour limit.
 A benchmark run that reaches the time limit is an error and is retried, since its unfinished tests would count as
 failed. Jobs are started round-robin by task, so the seven containers of one task do not run side by side: six
-privacyidea-4233 containers at once each took over 4 hours, where one alone takes about 1¼ hours. When rerunning a
-single large task with `--only`, give it `--workers 2`. On a
+privacyidea-4233 containers at once each took over 4 hours, where one alone takes about 1¼ hours. Round-robin alone does not keep
+long jobs of one task apart, so at most `max_jobs_per_task` (2) jobs of one task run at once, in every stage.
+- In a developer-suite run each test is limited to `suite_test_timeout` (30 min): a test that hangs (keras-21072's
+  multiprocessing test froze in three runs) then ends as an error, and the suite goes on, instead of holding the run
+  until its 4-hour limit. On a
 terminal a live panel shows progress, result counts and the running jobs; in a log file each finished job is one
 line. A job that fails is counted as `error` and written to `errors_stage<N>.txt` in the run folder (in stage 4 also an
 agent run in which the model never answered, e.g. because the API refused for quota or key); the others go on,

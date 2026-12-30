@@ -94,7 +94,8 @@ def suite_run(cfg: Config, row: dict, repo, name: str, functions: list[dict]) ->
         box.execute("chmod -R a+rwX /difftest", cwd="/")
         box.disconnect()
         # at the time limit pytest gets SIGINT and still writes its outcomes; KILL follows 5 minutes later
-        limited = lambda c: f"{ENV}timeout -s INT -k 300 {timeout} bash -c {shlex.quote(c)}"  # noqa: E731
+        per_test = f"export DT_TEST_TIMEOUT={cfg.docker.get('suite_test_timeout', 0)}; "
+        limited = lambda c: f"{ENV}{per_test}timeout -s INT -k 300 {timeout} bash -c {shlex.quote(c)}"  # noqa: E731
         output = "".join(box.execute(limited(c), timeout=timeout + 900)["output"] + "\n" for c in row["test_cmds"])
         out.mkdir(parents=True, exist_ok=True)
         box.get("/difftest/out/.", out)
