@@ -1,113 +1,68 @@
+"""Behavioral differences between native updates and synchronization support."""
 import numpy as np
 import pytest
 import tensorflow as tf
-import keras
+
+from keras import layers, metrics, random
 from keras.src import backend
 
 
+@pytest.fixture(scope="module")
 def strategy():
-    return tf.distribute.MirroredStrategy(devices=['/cpu:0', '/cpu:1'])
+    return tf.distribute.MirroredStrategy(["CPU:0", "CPU:1"])
 
 
-def test_Variable__init___rejects_invalid_synchronization():
-    """Patch 2 validates synchronization rather than rejecting the keyword."""
-    with pytest.raises(ValueError, match='synchronization'):
-        keras.Variable(0.0, synchronization='invalid')
+def test_Variable_init_Layer_add_weight_SeedGenerator_init_default_synchronization():
+    """Default variable factories expose automatic synchronization in Patch 2."""
+    variable = backend.Variable([1.0])
+    weight = layers.Layer().add_weight(shape=(1,), initializer="ones")
+    state = random.SeedGenerator(42).state
+    assert [v.synchronization for v in (variable, weight, state)] == ["auto"] * 3
 
 
-def test_Variable_initialize_explicit_on_read():
-    """Patch 2 forwards explicit synchronization during immediate initialization."""
-    with strategy().scope():
-        variable = keras.Variable(
-            [2.0, 4.0], trainable=False, aggregation='sum',
-            synchronization='on_read',
-        )
-    assert variable.value.synchronization == tf.VariableSynchronization.ON_READ
-    np.testing.assert_array_equal(variable.numpy(), [4.0, 8.0])
-
-
-def test_Variable_assign_add_aggregates_only_delta():
-    """Patch 1 aggregates increments without counting the old value twice."""
-    distribution = strategy()
-    with distribution.scope():
-        variable = keras.Variable(10.0, trainable=False, aggregation='sum')
-
-    def update():
-        delta = tf.cast(tf.distribute.get_replica_context().replica_id_in_sync_group + 1, tf.float32)
-        variable.assign_add(delta)
-
-    distribution.run(update)
-    np.testing.assert_allclose(variable.numpy(), 13.0)
-
-
-def test_Variable_assign_sub_aggregates_only_delta():
-    """Patch 1 aggregates decrements without counting the old value twice."""
-    distribution = strategy()
-    with distribution.scope():
-        variable = keras.Variable(10.0, trainable=False, aggregation='sum')
-
-    def update():
-        delta = tf.cast(tf.distribute.get_replica_context().replica_id_in_sync_group + 1, tf.float32)
-        variable.assign_sub(delta)
-
-    distribution.run(update)
-    np.testing.assert_allclose(variable.numpy(), 7.0)
-
-
-def test_Metric_add_variable_distributes_assigned_total():
-    """Patch 2 splits a sum-aggregated metric assignment between replicas."""
-    distribution = strategy()
-    with distribution.scope():
-        metric = keras.metrics.Metric()
-        variable = metric.add_variable(shape=(), initializer='zeros', aggregation='sum')
-        variable.assign(8.0)
-    local = distribution.experimental_local_results(
-        distribution.run(lambda: tf.identity(variable.value))
+def test_Variable_initialize_on_read():
+    """Explicit ON_READ synchronization reaches the native variable constructor."""
+    variable = backend.Variable(
+        [1.0, 2.0], trainable=False, synchronization="on_read"
     )
-    np.testing.assert_allclose([float(x.numpy()) for x in local], [4.0, 4.0])
+    assert variable.value.synchronization == tf.VariableSynchronization.ON_READ
+    np.testing.assert_array_equal(variable.numpy(), [1.0, 2.0])
 
 
-def test_StatelessScope__exit___initializes_on_read_variable():
-    """Patch 2 sums deferred metric initial values when reading across replicas."""
-    with strategy().scope():
-        with backend.StatelessScope():
-            metric = keras.metrics.Metric()
-            variable = metric.add_variable(
-                shape=(2,), initializer='ones', aggregation='sum',
-            )
-        np.testing.assert_array_equal(variable.numpy(), [2.0, 2.0])
+def test_Variable_assign_add_aggregates_only_increment(strategy):
+    """SUM aggregation must not aggregate the old value during native add."""
+    with strategy.scope():
+        variable = backend.Variable(10.0, aggregation="sum", trainable=False)
+    strategy.run(lambda: variable.assign_add(1.0))
+    assert float(variable.numpy()) == 12.0
 
 
-def test_Mean_update_state_preserves_replica_local_mean():
-    """Patch 2 retains local means rather than synchronizing each update."""
-    distribution = strategy()
-    with distribution.scope():
-        metric = keras.metrics.Mean()
+def test_Variable_assign_sub_aggregates_only_decrement(strategy):
+    """SUM aggregation must not aggregate the old value during native subtract."""
+    with strategy.scope():
+        variable = backend.Variable(10.0, aggregation="sum", trainable=False)
+    strategy.run(lambda: variable.assign_sub(1.0))
+    assert float(variable.numpy()) == 8.0
 
+
+def test_Metric_add_variable_Precision_init_StatelessScope_exit_read_synchronization():
+    """Scope exit initializes deferred metric and precision state with ON_READ."""
+    with backend.StatelessScope():
+        metric = metrics.Metric()
+        extra = metric.add_variable(shape=(), initializer="zeros", name="extra")
+        precision = metrics.Precision(thresholds=[0.25, 0.75])
+    for variable in [extra] + precision.variables:
+        assert variable.value.synchronization == tf.VariableSynchronization.ON_READ
+
+
+def test_Mean_update_state_keeps_replica_local_results(strategy):
+    """ON_READ metric state retains unequal observations separately per replica."""
+    with strategy.scope():
+        mean = metrics.Mean()
     def update_and_read():
         replica = tf.distribute.get_replica_context().replica_id_in_sync_group
-        metric.update_state(tf.cast(2 * replica + 1, tf.float32))
-        return metric.result()
-
-    local = distribution.experimental_local_results(distribution.run(update_and_read))
-    np.testing.assert_allclose([float(x.numpy()) for x in local], [1.0, 3.0])
-
-
-def test_Precision__init___creates_on_read_accumulators():
-    """Patch 2 initializes both precision accumulators with on-read synchronization."""
-    with strategy().scope():
-        metric = keras.metrics.Precision(thresholds=[0.4, 0.9])
-    assert [v.value.synchronization for v in metric.variables] == [
-        tf.VariableSynchronization.ON_READ,
-        tf.VariableSynchronization.ON_READ,
-    ]
-
-
-def test_Layer_add_weight_SeedGenerator__init___expose_default_synchronization():
-    """Patch 2 exposes default synchronization on layer weights and seed state."""
-    layer = keras.layers.Layer()
-    weight = layer.add_weight(shape=(2,), initializer='zeros')
-    generator = keras.random.SeedGenerator(42)
-    assert [getattr(v, 'synchronization', None) for v in (weight, generator.state)] == [
-        'auto', 'auto',
-    ]
+        mean.update_state(tf.cast(replica + 1, tf.float32))
+        return mean.result()
+    results = strategy.run(update_and_read)
+    actual = [float(x.numpy()) for x in strategy.experimental_local_results(results)]
+    assert actual == [1.0, 2.0]

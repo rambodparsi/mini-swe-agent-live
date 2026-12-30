@@ -1,24 +1,73 @@
-# Behavioral comparison and test plan
+# Patch behavior analysis
 
-Patch 1 adds a validated public `synchronization` constructor option and property, maps it to TensorFlow variable synchronization, and creates metric state with on-read synchronization. Patch 2 leaves construction unchanged but replaces TensorFlow additive/subtractive updates outside stateless scopes with native delta updates. Inside stateless scopes Patch 2 retains the common implementation.
+Patch 1 adds a public `synchronization` constructor option and property to the
+common Variable class. It validates the option, normalizes None to `none`, and
+passes the corresponding TensorFlow enum when allocating a new TF variable.
+Patch 2 has neither the option nor the property. Creating a Variable with an
+explicit synchronization setting therefore distinguishes their constructors;
+observing its public `value.synchronization` also exercises TF initialization.
+Wrapping an existing TF Variable does not reallocate it and is not a useful
+input for checking the new mapping.
 
-Planned distinguishing inputs, using public APIs only:
+Patch 1 also makes Metric.add_variable request on-read synchronization. Patch
+2 leaves metric variables with TensorFlow's default synchronization. Precision
+constructs its counters through Metric.add_variable, so its counters expose
+this difference. Creating Precision in a StatelessScope defers allocation until
+scope exit; inspecting its counter's public TF synchronization afterwards tests
+Precision.__init__, Metric.add_variable, StatelessScope.__exit__, and TF
+Variable._initialize together.
 
-1. **Common Variable.__init__**: explicitly request `synchronization="on_read"` on a non-trainable variable. Patch 1 accepts it; Patch 2 has no such keyword. Invalid synchronization is a separate validation case if needed.
-2. **TensorFlow Variable._initialize**: construct a variable with explicit on-read synchronization and inspect the public underlying TensorFlow variable's synchronization. Construction reaches initialization without calling the private method.
-3. **Variable.assign_add**: a two-replica SUM-aggregated variable with nonzero initial value and identical increments. Patch 1 aggregates the entire updated value; Patch 2 aggregates only the increment.
-4. **Variable.assign_sub**: a two-replica SUM-aggregated variable with nonzero initial value and identical decrements similarly distinguishes whole-value assignment from native subtraction.
-5. **Metric.add_variable**: create metric state and inspect its TensorFlow synchronization. Patch 1 chooses ON_READ; Patch 2 uses the default AUTO outside distribution (ON_WRITE for mirrored state).
-6. **Layer.add_weight**: the returned variable exposes the new public synchronization property only in Patch 1; the default is auto. The layer does not itself forward a new synchronization option, so default numerical initialization should otherwise be unchanged.
-7. **StatelessScope.__exit__**: defer construction of a metric variable with a callable initializer until scope exit. The initialized TensorFlow state is ON_READ under Patch 1 and AUTO under Patch 2 outside a distribution strategy.
-8. **Mean.update_state**: two replicas process different local data. Patch 1 keeps replica-local totals until a cross-replica read; Patch 2 immediately aggregates increments into mirrored totals. Inspect local totals after the update rather than relying on the final mean, which may agree.
-9. **Precision.__init__**: construction calls add_variable for both counters. Their public underlying TensorFlow synchronization distinguishes ON_READ from default AUTO outside a distribution strategy.
-10. **SeedGenerator.__init__**: its state is a backend variable with default synchronization; the returned state exposes the public `synchronization` property only with Patch 1. Initial seed values themselves should be unchanged.
+Patch 2 changes assign_add and assign_sub outside stateless scopes to native TF
+increment/decrement operations. Patch 1 retains read/arithmetic/assign. Under
+SUM aggregation in a multi-replica strategy with nonzero prior state, Patch 1
+aggregates the prior state again, while Patch 2 aggregates only the delta.
+Layer.add_weight can create such a variable through its aggregation parameter.
+Explicitly initialized nonzero per-replica values and unequal per-replica deltas
+will distinguish the update paths without relying on random data. Autocasting
+is another candidate: Patch 1 reads the autocast value, while Patch 2 updates
+the storage dtype directly. These candidates need runtime verification.
 
-All expectations will be checked with difftest and revised based on observed results. No private methods or attributes will be used in tests. No project source files will be inspected or modified.
+Mean.update_state calls assign_add on total and count. Its variables also come
+from Metric.add_variable. Under distribution, Patch 1 has on-read variables
+and Patch 2 has on-write variables with native increments. Ordinary per-replica
+updates can produce the same final mean, but replica-local state observation
+or cross-replica updates may distinguish them. Runtime probes will establish
+an allowed, deterministic differentiating input.
 
-## Observed validation
+Layer.add_weight and SeedGenerator.__init__ use the default Variable
+constructor. Their default numerical initialization is unchanged, but their
+returned variables gain the public synchronization property (`auto`) only in
+Patch 1. For SeedGenerator an explicit integer seed avoids random behavior.
+If possible, Layer.add_weight will instead be covered by the distributed
+nonzero-state update test to avoid redundant property-only assertions.
 
-The initial difftest run distinguished both patches for every target. Explicit on-read construction succeeds only under Patch 1. Standalone metric variables, deferred metric variables, and Precision counters report ON_READ under Patch 1 but AUTO under Patch 2. The layer and seed state synchronization property is `auto` under Patch 1 and absent under Patch 2. The distributed additive/subtractive tests pass with native-delta expected results 5 and 1 only under Patch 2; replica-local Mean totals [1, 2] pass only under Patch 1.
+All tests will use public methods/properties only. No project source inspection,
+private state access, or project monkeypatching is needed. Runtime findings and
+final test coverage will be recorded below after validation.
 
-The two initially overlapping explicit-construction tests were consolidated into one test covering both common construction and TensorFlow initialization. The final suite has nine tests covering ten targets. Assertions on all retained expected values were observed passing in the initial run.
+## Runtime observations and chosen tests
+
+The initial difftest probes ran on base, Patch 1, and Patch 2, using two CPU
+replicas. The final tests use only values actually observed in those probes:
+
+* Explicit synchronization=None: Patch 1 reports `none` on the Keras variable
+  and `VariableSynchronization.NONE` on its TF value; Patch 2 raises TypeError.
+  This covers both common construction and immediate TF initialization.
+* A SUM layer weight initialized to 2, incremented by 1 and 2 on the two
+  replicas: Patch 1 ends at 7; Patch 2 ends at 5. The final test selects 5.
+* A SUM variable initialized to 10, decremented by 1 and 2: Patch 1 ends at 17;
+  Patch 2 ends at 7. The final test selects 7.
+* Precision with thresholds [0.4, 0.8], created inside a StatelessScope: after
+  exit both counters have ON_READ synchronization on Patch 1 and AUTO on
+  Patch 2. One test covers Precision construction, Metric.add_variable,
+  deferred initialization at scope exit, and TF allocation.
+* Mean receives [1, 3] on replica zero and [7, 9] on replica one. Returning
+  result() inside the replica step gives [2, 8] on Patch 1 and [5, 5] on Patch 2.
+  The global result is 5 on both and is deliberately not used as a distinguisher.
+* SeedGenerator(42).state has public synchronization `auto` on Patch 1;
+  reading that property raises AttributeError on Patch 2. The initial seed
+  state [42, 0] was identical and is deliberately not asserted.
+
+No assertions depend on unobserved expectations. The autocast candidate was
+not needed. There are six tests, shared across related targets rather than
+repeating the same metric-construction distinction in separate tests.
